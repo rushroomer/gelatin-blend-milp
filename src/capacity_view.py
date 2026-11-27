@@ -6,7 +6,8 @@ import streamlit as st
 
 from .agent_tools import execute_tool, make_capacity_call
 from .capacity import capacity_conditions
-from .data_loader import OPTIONAL_QUALITY, compute_inventory_snapshot_hash
+from .data_loader import compute_inventory_snapshot_hash
+from .model_view import METRICS, quality_rows
 from .replay_view import render_replay, run_with_live_progress
 
 
@@ -48,15 +49,9 @@ def render_capacity_review(pool, request, call, problem, go_to_step):
     cols[0].metric("库存结余", f"{sum(b.stock_kg for b in pool):,} kg")
     cols[1].metric("每套投料", f"{minimum or 0:,}–{maximum:,} kg" if maximum else f"至少 {minimum or 0:,} kg")
     cols[2].metric("配方套数上限", f"{runs} 套" if runs else "不限")
-    quality = []
-    if "bloom" not in request.disabled_quality:
-        quality.append(f"冻力 {request.bloom_min:g}–{request.bloom_max:g} g")
-    if "visc" not in request.disabled_quality:
-        quality.append(f"粘度 {request.visc_min:g}–{request.visc_max:g} mPa·s")
+    quality = [f"{r['指标']} {r['生效界限']} {r['单位']}" for r in quality_rows(request) if r["本单状态"] == "启用"]
     if quality:
-        st.write("成品主指标 · " + "　｜　".join(quality))
-    if len(request.disabled_quality) == len(OPTIONAL_QUALITY):
-        st.caption("本次未指定成品质量区间。如需测算特定产品，可返回添加冻力、粘度等条件。")
+        st.write("本单指标 · " + "　｜　".join(quality))
     if call:
         with st.expander("查看算法实际输入"):
             st.json(call, expanded=False)
@@ -118,11 +113,8 @@ def render_capacity_result(call, report):
                     ]
                 )
                 q = run["predicted_quality"]
-                readings = []
-                if "bloom" in q:
-                    readings.append(f"冻力 {q['bloom']:.3f} g")
-                if "visc" in q:
-                    readings.append(f"粘度 {q['visc']:.4f} mPa·s")
+                readings = [f"{METRICS[k][0]} {value:.8g} {METRICS[k][1]}"
+                            for k, value in q.items() if k in METRICS]
                 if readings:
                     st.caption("预测 · " + "　｜　".join(readings))
     st.caption(

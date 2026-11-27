@@ -25,16 +25,18 @@ def batch_comparison_html(req, sol):
     selected = sorted(sol.items, key=lambda item: (-item.used_kg, item.batch_id, item.source_row))
     blend = _blend_prediction(req, sol)
     values = [_effective_bv(item, req.use_calibration) for item in selected] + [blend]
-    headers, scales = [], []
+    headers, scales = [], {}
     for axis, (key, name, unit) in enumerate((("bloom", "冻力", "g"), ("visc", "勃氏粘度", "mPa·s"))):
         enabled = key not in req.disabled_quality
+        if req.recipe_only and not enabled:
+            continue
         lo, target, hi = (getattr(req, f"{key}_{part}") for part in ("min", "target", "max"))
         anchors = [pair[axis] for pair in values]
         if enabled:
             anchors.extend((lo, target, hi))
         start, end = min(anchors), max(anchors)
         pad = (end - start) * 0.06 if end > start else (0.01 if axis == 0 else 0.001)
-        scales.append((start-pad, end+pad, enabled, lo, target, hi))
+        scales[axis] = (start-pad, end+pad, enabled, lo, target, hi)
         order = f"目标 <b>{target:.10g}</b> · 范围 {lo:.10g}–{hi:.10g}" if enabled else "本单未设置目标"
         headers.append(f'<div><strong>{name} <small>({unit})</small></strong><div class="bc-sub">{order}</div></div>')
 
@@ -62,7 +64,7 @@ def batch_comparison_html(req, sol):
 
     def row(label, detail, pair, css=""):
         return (f'<div class="bc-row {css}"><div><strong>{label}</strong><div class="bc-sub">{detail}</div></div>'
-                + "".join(metric_cell(i, value) for i, value in enumerate(pair)) + '</div>')
+                + "".join(metric_cell(i, pair[i]) for i in scales) + '</div>')
 
     checks = {check.metric_key: check for check in sol.qa_checks}
     checked = [checks[k] for k, field in (("bloom", "bloom"), ("viscosity", "visc"))
@@ -82,7 +84,7 @@ def batch_comparison_html(req, sol):
 
     return """<style>
       .bc-wrap{max-width:1180px;container-type:inline-size}.bc-grid{border:1px solid #d6e1e3;border-radius:10px;overflow:hidden;background:white;color:#173442}
-      .bc-row{display:grid;grid-template-columns:minmax(140px,0.9fr) repeat(2,minmax(150px,1.5fr));align-items:center;gap:clamp(12px,3vw,46px);padding:10px 18px;border-top:1px solid #e6eded;font:14px/1.35 "Segoe UI","Microsoft YaHei",sans-serif}
+      .bc-row{display:grid;grid-template-columns:minmax(140px,0.9fr) repeat(var(--bc-count,2),minmax(150px,1.5fr));align-items:center;gap:clamp(12px,3vw,46px);padding:10px 18px;border-top:1px solid #e6eded;font:14px/1.35 "Segoe UI","Microsoft YaHei",sans-serif}
       .bc-header{border:0;background:#f4f7f8}.bc-sub,.bc-values small,.bc-header small{font-size:12px;color:#4d6571}.bc-sub{margin-top:3px}
       .bc-values{display:flex;align-items:baseline;gap:10px;font-variant-numeric:tabular-nums}.bc-values b{font-weight:620}
       .bc-track{position:relative;margin:7px 5px 4px;background:#e7edf0;height:5px;border-radius:3px}
@@ -91,8 +93,8 @@ def batch_comparison_html(req, sol):
       .bc-target{height:15px;width:2px;background:#16816b;transform:translate(-50%,-50%)}
       .bc-dot{width:11px;height:11px;border:1.5px solid white;box-sizing:border-box;border-radius:50%;background:#2c5876;transform:translate(-50%,-50%)}
       .bc-blend{background:#eef7f5}.bc-blend .bc-dot{border-radius:2px;background:#ac4c2c;transform:translate(-50%,-50%) rotate(45deg)}
-      @container(max-width:560px){.bc-row{grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,1.1fr));padding:9px 7px;gap:8px;font-size:13px}.bc-values{flex-wrap:wrap;gap:0 4px}.bc-row strong,.bc-sub{overflow-wrap:anywhere}}
-    </style><div class="bc-wrap"><div class="bc-grid"><div class="bc-row bc-header"><div><strong>批号与投料</strong></div>""" + "".join(headers) + "</div>" + "".join(rows) + "</div></div>"
+      @container(max-width:560px){.bc-row{grid-template-columns:minmax(0,1fr) repeat(var(--bc-count,2),minmax(0,1.1fr));padding:9px 7px;gap:8px;font-size:13px}.bc-values{flex-wrap:wrap;gap:0 4px}.bc-row strong,.bc-sub{overflow-wrap:anywhere}}
+    </style>""" + f'<div class="bc-wrap" style="--bc-count:{len(scales)}">' + """<div class="bc-grid"><div class="bc-row bc-header"><div><strong>批号与投料</strong></div>""" + "".join(headers) + "</div>" + "".join(rows) + "</div></div>"
 
 
 def quality_map(pool, req, sol, *, focus=False):

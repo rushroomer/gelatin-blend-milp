@@ -18,7 +18,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .data_loader import SOURCE_CALIBRATION, VALID_STRATEGIES, BatchItem, BlendRequest
+from .data_loader import apply_spec_defaults, SOURCE_CALIBRATION, VALID_STRATEGIES, BatchItem, BlendRequest
 from .milp_engine import OptimizationReport, RecipeSolution, resolve_selected_solution
 
 
@@ -258,6 +258,10 @@ def export_result_excel(
         expected_snapshot_hash=expected_snapshot_hash,
         expected_request_id=expected_request_id,
     )
+    if report.effective_request.get("recipe_only"):
+        from dataclasses import replace
+        chosen = replace(report, solutions=[sol_main] if sol_main else [])
+        return export_multi_plan_excel(req, pool, chosen, output_path, max_sheets=1)
     wb = openpyxl.Workbook()
 
     # ------------------------------------------------------------------------
@@ -711,6 +715,8 @@ def export_multi_plan_excel(
     - 每套可行方案页完整保留 `solution_id`、真实 `disposition_status`、真实理化指标状态（GREEN/YELLOW/RED，不将 YELLOW 改写为达标）
       与动态加权/校准公式；仅当 `can_issue_order=True` 时出具 `NO:RSOP-MD-014A2` 指令摘要，否则展示“领料组成示例（配方预览 · 未生成正式生产指令）”。
     """
+    if report.effective_request.get("recipe_only"):
+        req = apply_spec_defaults(report.effective_request)
     wb = openpyxl.Workbook()
     feasible_sols = (
         list(report.solutions[: max(1, min(10, int(max_sheets)))])
@@ -729,7 +735,7 @@ def export_multi_plan_excel(
             "SOLVER_ERROR": ("求解未完成", "求解未完成，请检查系统状态后重试"),
         }.get(report.pipeline_status, ("无方案输出", "本次未返回配方"))
         ws.title = f"约束诊断_{title}"
-        ws.append([f"福宁浦明胶混配诊断说明 — {headline} · 未生成生产指令"])
+        ws.append([f"福宁浦明胶混配诊断说明 — {headline}"])
         ws.merge_cells("A1:G1")
         ws["A1"].font = Font(name="Microsoft YaHei", size=14, bold=True, color="FFFFFF")
         ws["A1"].fill = FILL_DARK_RED
@@ -744,7 +750,7 @@ def export_multi_plan_excel(
         ws["A2"].fill = FILL_YELLOW
         ws["A2"].font = FONT_B
         ws.append([])
-        ws.append(["诊断原因与参数调整建议（注：仅作约束排查参考，未生成正式配方或生产指令）"])
+        ws.append(["诊断原因与参数调整建议"])
         ws.cell(ws.max_row, 1).font = FONT_B
         for msg in dict.fromkeys([*report.blocking_errors, *report.conflict_summary]):
             ws.append([msg])
@@ -770,6 +776,37 @@ def export_multi_plan_excel(
                     for ci in range(1, 7):
                         ws.cell(rr, ci).border = BOX_BORDER
         _auto_fit_columns(ws, min_w=12, max_w=48)
+    elif req.recipe_only:
+        from .recipe_output import ingredient_rows, quality_rows_for_sheet
+        for i, sol in enumerate(feasible_sols, 1):
+            ws = wb.active if i == 1 else wb.create_sheet()
+            ws.title = f"方案{i}"
+            ws.append([f"方案 {i} · {sol.strategy_name}", sol.solution_id])
+            ws.append(["目标投料 (kg)", req.target_weight_kg, "实际投料 (kg)", sol.total_kg])
+            ws.append([])
+            rows = ingredient_rows(req, sol)
+            ws.append(list(rows[0]))
+            heading = ws.max_row
+            for row in rows:
+                ws.append(list(row.values()))
+            last = ws.max_row
+            ws.freeze_panes = "D5"
+            ws.append([])
+            if sol.qa_checks:
+                summary = quality_rows_for_sheet(req, sol)
+                columns = list(dict.fromkeys(key for row in summary for key in row))
+                ws.append([*columns, "按明细复算"])
+                for j, (check, record) in enumerate(zip(sol.qa_checks, summary), 6):
+                    col = get_column_letter(j)
+                    span = f"{col}{heading+1}:{col}{last}"
+                    weights = f"D{heading+1}:D{last}"
+                    formula = (f"=MAX({span})-MIN({span})" if check.metric_key == "bloom_spread"
+                               else f"=SUMPRODUCT({weights},{span})/SUM({weights})")
+                    ws.append([*(record.get(k) for k in columns), formula])
+            for cell in ws[heading]:
+                cell.fill = FILL_HEADER_BLUE
+                cell.font = FONT_WHITE_B
+            _auto_fit_columns(ws, min_w=12, max_w=48)
     else:
         for idx_s, sol in enumerate(feasible_sols):
             short_strategy = sol.strategy_name.split("·")[-1].strip()

@@ -41,6 +41,7 @@ from src.capacity_view import capacity_input, render_capacity_limits, render_cap
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
+from src.recipe_output import ingredient_rows, quality_rows_for_sheet
 from src.recipe_charts import batch_comparison_html, quality_map
 from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order, narrow_capacity_order
 from src.milp_engine import STRATEGY_PROFILES, OptimizationReport, RecipeSolution
@@ -713,6 +714,7 @@ def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> 
     req.min_batches = st.session_state["cfg_min_batches"] if "min_batches" in enabled else 1
     req.max_weight_spread_kg = st.session_state["cfg_max_weight_spread_kg"] if "max_weight_spread_kg" in enabled else None
     req.demo_share_max = st.session_state["cfg_demo_share_max"] if "demo_share_max" in enabled else 100.0
+    req.recipe_only = True
     req.disabled_quality = [key for key in OPTIONAL_QUALITY if key not in enabled]
     for field, neutral in {"weight_overflow_kg": 0, "max_batches": max(1,len(pool)), "max_split_bags": len(pool),
                            "min_use_kg": 0, "min_split_kg": 1, "locked_batches": [], "excluded_batches": [],
@@ -742,19 +744,18 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
                           margin=dict(l=30, r=66, t=18, b=46))
     st.plotly_chart(fig_bar, width="stretch", key="recipe_amount_chart")
 
-    st.markdown("#### 入选半成品与订单目标")
-    view = st.radio("查看质量指标", ["逐批对照", "全库存分布"], horizontal=True,
-                    label_visibility="collapsed", key="quality_map_view")
-    if view == "逐批对照":
-        basis = "各批指标已按皮种系数校准。" if req.use_calibration else ""
-        has_target = any(key not in req.disabled_quality for key in ("bloom", "visc"))
-        legend = "绿色竖线是目标，绿带是成品允许范围。" if has_target else ""
-        st.caption(f"圆点代表各批半成品，菱形代表按投料重量加权后的成品。{legend}{basis}")
-        st.html(batch_comparison_html(req, sol))
-    else:
-        basis = "按皮种系数校准的指标值" if req.use_calibration else "库存检验值"
-        st.caption(f"每个原料点代表一条库存记录，坐标采用{basis}。菱形表示各批按投料重量加权后的成品预测。")
-        st.plotly_chart(quality_map(pool, req, sol), width="stretch", key="recipe_quality_chart")
+    axes = [key for key in ("bloom", "visc") if key not in req.disabled_quality]
+    if axes:
+        st.markdown("#### 入选半成品与订单目标")
+        view = "逐批对照"
+        if len(axes) == 2:
+            view = st.radio("查看质量指标", ["逐批对照", "全库存分布"], horizontal=True,
+                            label_visibility="collapsed", key="quality_map_view")
+        if view == "逐批对照":
+            st.caption("圆点代表各批半成品，菱形代表混配预测。绿色竖线是目标，绿带是成品允许范围。")
+            st.html(batch_comparison_html(req, sol))
+        else:
+            st.plotly_chart(quality_map(pool, req, sol), width="stretch", key="recipe_quality_chart")
 
     st.markdown("#### 入选批次的重量占比")
     fig_pie = go.Figure(go.Pie(labels=labels, values=amounts, hole=0.60, sort=False,
@@ -797,11 +798,6 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
                         <div style="font-size:18px; font-weight:800; color:#1d4ed8;">
                             领用 {it.used_kg:,} kg <span style="font-size:14px; font-weight:600; color:#64748b;">（占比 {it.weight_ratio_pct:.1f}% · 共 {it.pieces_count} 件）</span>
                         </div>
-                    </div>
-                    <div style="font-size:15px; color:#334155; margin-bottom:8px;">
-                        <b>冻力</b>：{int(round(it.bloom))} g &nbsp;｜&nbsp; <b>勃氏粘度</b>：{it.viscosity:.2f} mPa·s &nbsp;｜&nbsp;
-                        <b>450nm 透光率</b>：{it.trans_450:.1f}% &nbsp;｜&nbsp; <b>620nm 透光率</b>：{it.trans_620:.1f}% &nbsp;｜&nbsp;
-                        <b>色泽</b>：{it.color:.1f} &nbsp;｜&nbsp; <b>水份</b>：{it.moisture:.1f}%
                     </div>
                     <div>{bag_chips}</div>
                 </div>
@@ -916,10 +912,13 @@ elif cur_step == 3:
     st.subheader("算法求解")
     chosen_modes = req.preferred_strategies or [req.preferred_strategy]
     weight_high = req.target_weight_kg + req.weight_overflow_kg
-    w_col, b_col, v_col = st.columns(3)
-    w_col.metric("投料范围", f"{req.target_weight_kg:,}–{weight_high:,} kg")
-    b_col.metric("冻力范围", "未启用" if "bloom" in req.disabled_quality else f"{req.bloom_min:g}–{req.bloom_max:g} g")
-    v_col.metric("粘度范围", "未启用" if "visc" in req.disabled_quality else f"{req.visc_min:g}–{req.visc_max:g} mPa·s")
+    metrics = [("投料范围", f"{req.target_weight_kg:,}–{weight_high:,} kg")]
+    if "bloom" not in req.disabled_quality:
+        metrics.append(("冻力范围", f"{req.bloom_min:g}–{req.bloom_max:g} g"))
+    if "visc" not in req.disabled_quality:
+        metrics.append(("粘度范围", f"{req.visc_min:g}–{req.visc_max:g} mPa·s"))
+    for col, (name, value) in zip(st.columns(len(metrics)), metrics):
+        col.metric(name, value)
     st.write("求解策略 · " + "、".join(STRATEGY_LABELS[mode] for mode in chosen_modes))
     if req.max_weight_spread_kg is not None:
         st.write(f"选材条件 · 使用 {req.min_batches}–{req.max_batches} 批，所有入选批次的最大投料量 − 最小投料量 ≤ {req.max_weight_spread_kg:,} kg。")
@@ -984,46 +983,18 @@ else:
         top_sol = next((sol for sol in report.solutions if sol.solution_id == st.session_state["selected_sol_id"]), report.solutions[0])
         result_label = "已确认唯一可行配方" if report.search_completeness == "PROVEN_UNIQUE" else f"已找到 **{len(report.solutions)}** 套可行配方"
         st.success(f"✅ {result_label} · 用时 **{report.total_elapsed_ms / 1000:.1f} 秒**")
-        demo_kg = sum(item.used_kg for item in top_sol.items if item.is_reconstructed_demo)
-        weights = top_sol.lot_weights_kg.values()
-        low, high = min(weights), max(weights)
-        limit_note = f"（上限 {req.max_weight_spread_kg:,} kg）" if req.max_weight_spread_kg is not None else ""
-        st.write(f"当前方案 · 最重 {high:,} kg − 最轻 {low:,} kg = **{high-low:,} kg**{limit_note}"
-                 f" · 总投料 {top_sol.total_kg:,} kg · 演示料 {demo_kg:,} kg")
-        if top_sol.issuance_block_reasons:
-            st.caption("质检复核项 · " + "；".join(top_sol.issuance_block_reasons))
-        m1, m2, m3, m4 = st.columns(4)
-        bloom_note = "未设置冻力目标" if "bloom" in req.disabled_quality else f"距目标中心 {top_sol.bloom_dev:+.2f} g"
-        visc_note = "未设置粘度目标" if "visc" in req.disabled_quality else f"距目标中心 {top_sol.visc_dev:+.3f} mPa·s"
-        m3.markdown(
-            f"""<div class="kpi-card"><div class="kpi-label">所选方案预测冻力</div>
-            <div class="kpi-value">{top_sol.effective_bloom:.2f} g</div>
-            <div class="kpi-sub">{bloom_note}</div></div>""",
-            unsafe_allow_html=True,
-        )
-        m4.markdown(
-            f"""<div class="kpi-card" style="border-top-color:#0284c7;"><div class="kpi-label">所选方案勃氏粘度</div>
-            <div class="kpi-value">{top_sol.effective_visc:.3f}</div>
-            <div class="kpi-sub">{visc_note}</div></div>""",
-            unsafe_allow_html=True,
-        )
-        m1.markdown(
-            f"""<div class="kpi-card" style="border-top-color:#287B76;"><div class="kpi-label">入选批次最大投料差</div>
-            <div class="kpi-value">{high-low:,} kg</div>
-            <div class="kpi-sub">最轻 {low:,} kg · 最重 {high:,} kg</div></div>""",
-            unsafe_allow_html=True,
-        )
-        m2.markdown(
-            f"""<div class="kpi-card" style="border-top-color:#496D8C;"><div class="kpi-label">入选半成品</div>
-            <div class="kpi-value">{top_sol.batch_count} 批</div>
-            <div class="kpi-sub">共 {len({item.source for item in top_sol.items})} 种皮种 · {top_sol.total_kg:,} kg</div></div>""",
-            unsafe_allow_html=True,
-        )
-        st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
-
+        metrics = [("实际投料", f"{top_sol.total_kg:,} kg"), ("入选批次", f"{top_sol.batch_count} 批")]
+        if req.max_weight_spread_kg is not None or "uniform_weights" in req.preferred_strategies:
+            weights = top_sol.lot_weights_kg.values()
+            metrics.append(("批间最大投料差", f"{max(weights)-min(weights):,} kg"))
+        for check in top_sol.qa_checks:
+            if check.metric_key in ("bloom", "viscosity"):
+                metrics.append((check.metric_name, f"{check.predicted_value:.8g} {check.unit}"))
+        for col, (label, value) in zip(st.columns(len(metrics)), metrics):
+            col.metric(label, value)
     elif report.pipeline_status == "INFEASIBLE_ELASTIC":
         st.warning(
-            f"🔧 **当前条件下无可行配方**（耗时 **{report.total_elapsed_ms:.0f} ms** · 未生成生产指令）。"
+            f"🔧 **当前条件下无可行配方**（耗时 **{report.total_elapsed_ms:.0f} ms**）。"
             f"下方列出冲突条件和可试算的调整。"
         )
         with st.container(border=True):
@@ -1043,7 +1014,7 @@ else:
             "SOLVER_ERROR": "求解未完成，请检查系统状态后重试",
             "INFEASIBLE_DIAGNOSIS_INCOMPLETE": "原条件已证无解，调整条件尚待算出",
         }.get(report.pipeline_status, "订单参数或库存校验未通过")
-        st.error(f"⚙️ **{headline_err}**（耗时 **{report.total_elapsed_ms:.0f} ms** · 未生成生产指令）")
+        st.error(f"⚙️ **{headline_err}**（耗时 **{report.total_elapsed_ms:.0f} ms**）")
         with st.container(border=True):
             for err in dict.fromkeys([*report.blocking_errors, *report.conflict_summary]):
                 st.markdown(f"- {err}")
@@ -1081,7 +1052,7 @@ else:
 
     # 2. 当前方案排序展示区（支持最多 5 套方案清晰分排展示，保证大字号无挤压）
     st.subheader(f"计算结果（{len(report.solutions)} 套）")
-    st.caption(f"本次找到 {report.candidate_count} 个不同候选。{report.ranking_policy}")
+    st.caption(f"按所选策略排序，共找到 {report.candidate_count} 个不同候选。")
     strategies = req.preferred_strategies or [req.preferred_strategy]
     st.caption("所选策略 · " + "、".join(STRATEGY_LABELS.get(strategy, strategy) for strategy in strategies))
     if not st.session_state.get("demo_output_saved"):
@@ -1104,7 +1075,7 @@ else:
                 if "min_pieces" in sol.matched_strategies or "min_partial_batches" in sol.matched_strategies or sol.strategy_code in ("min_pieces", "min_partial_batches"):
                     partial = sol.partial_batch_count
                     st.caption(f"领用 {sol.total_pieces} 件 · 领后有余量 {partial} 批")
-                st.write(f"{sol.total_kg:,} kg · {sol.batch_count} 批 · {sol.effective_bloom:.1f} g · {sol.effective_visc:.2f} mPa·s")
+                st.write(f"{sol.total_kg:,} kg · {sol.batch_count} 批")
                 scope = "备选空间 · " if sol.objective_scope == "DIVERSE_CANDIDATE_REGION" else ""
                 amounts = sol.lot_weights_kg.values()
                 st.caption(scope + f"{len({it.source for it in sol.items})} 种皮种 · 批间最大相差 {max(amounts)-min(amounts):,} kg")
@@ -1130,145 +1101,22 @@ else:
                 "推荐排序": f"第 {idx_r} 位",
                 "方案策略": s.strategy_name,
                 **{STRATEGY_LABELS[mode] + " · 排序值": score for mode, score in s.ranking_objectives.items()},
-                "预测冻力(g)": round(s.effective_bloom, 2),
-                "冻力偏差(g)": "—" if "bloom" in req.disabled_quality else f"{s.bloom_dev:+.2f}",
-                "勃氏粘度": round(s.effective_visc, 3),
-                "粘度偏差": "—" if "visc" in req.disabled_quality else f"{s.visc_dev:+.3f}",
-                "总重(kg)": s.total_kg,
-                "入选半成品批数": s.batch_count,
-                "入选皮种数": len({it.source for it in s.items}),
-                "批间最大投料差(kg)": max(s.lot_weights_kg.values()) - min(s.lot_weights_kg.values()),
-                "冻力极差(g)": round(s.bloom_spread, 1),
-                "450nm(%)": round(s.weighted_trans_450, 1),
-                "620nm(%)": round(s.weighted_trans_620, 1),
-                "平均库龄(天)": round(s.avg_age_days, 1),
-                "求解耗时(ms)": round(s.solve_time_ms, 0),
+                "总重 (kg)": s.total_kg, "入选批次": s.batch_count,
+                **{f"{c.metric_name} ({c.unit})": c.predicted_value for c in s.qa_checks},
             })
         st.dataframe(pd.DataFrame(rank_rows), use_container_width=True, hide_index=True)
 
     st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
-    tab1, tab2, tab4 = st.tabs([
-        "📊 方案组成与图表",
-        "🎯 理化指标达标",
-        "🖨️ 车间生产指令单",
-    ])
-
-    with tab1:
+    tabs = ["方案组成", "配方单"]
+    if sol_active.qa_checks:
+        tabs.append("本单指标")
+    panels = st.tabs(tabs)
+    with panels[0]:
         _render_composition_visuals(pool, req, sol_active)
-
-    with tab2:
-        st.markdown(f"#### 🎯 排序第 {active_plan_idx + 1} 位【{sol_active.strategy_name}】全项理化指标核验")
-        qa_cols = st.columns(4)
-        for idx_q, qc in enumerate(sol_active.qa_checks):
-            if qc.status == "GREEN":
-                bd, bg, badge, sub_col = "#10b981", "#ecfdf5", "✅ 达标", "#047857"
-            elif qc.status == "YELLOW":
-                bd, bg, badge, sub_col = "#f59e0b", "#fffbeb", "ℹ️ 质检项说明", "#b45309"
-            else:
-                bd, bg, badge, sub_col = "#ef4444", "#fef2f2", "⚠️ 超限", "#b91c1c"
-            with qa_cols[idx_q % 4]:
-                st.markdown(
-                    f"""
-                    <div style="border-left:5px solid {bd}; background:{bg}; padding:14px 16px; border-radius:10px; margin-bottom:12px;">
-                        <div style="font-size:14px; font-weight:700; color:#475569;">{badge} · {qc.metric_name}</div>
-                        <div style="font-size:26px; font-weight:800; color:#0f172a; margin:4px 0;">
-                            {qc.predicted_value:.8g} <span style="font-size:14px; font-weight:600; color:#64748b;">{qc.unit}</span>
-                        </div>
-                        <div style="font-size:13px; color:#334155;">标准：{qc.rule_desc}</div>
-                        <div style="font-size:13px; font-weight:700; color:{sub_col}; margin-top:2px;">{qc.margin_desc}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
-        st.markdown("#### 单侧质量限值的相对余量")
-        bounds = {
-            "trans_450": (req.trans_450_min, 1), "trans_620": (req.trans_620_min, 1),
-            "moisture": (req.moisture_max, -1), "color": (req.color_max, -1),
-            "black": (req.black_max, -1), "fiber": (req.fiber_max, -1),
-            "cond": (req.cond_max, -1), "visc_drop": (req.visc_drop_max, -1),
-            "so2": (req.so2_max, -1), "chromium": (req.chromium_max, -1),
-            "bloom_spread": (req.bloom_spread_max, -1),
-        }
-        margins = []
-        for qc in sol_active.qa_checks:
-            if qc.metric_key in bounds:
-                limit, direction = bounds[qc.metric_key]
-                if limit > 0:
-                    margin = direction * (qc.predicted_value - limit) * 100 / limit
-                    evidence = "含估算值" if qc.evidence_status == "INCLUDES_ESTIMATES" else "来自检验记录"
-                    margins.append((margin, qc.metric_name, qc.predicted_value, limit, qc.unit, qc.status, evidence))
-        if margins:
-            margins.sort()
-            fig_qa = go.Figure(go.Bar(
-                x=[v[0] for v in margins], y=[v[1] for v in margins], orientation="h",
-                marker_color=[{"RED":"#B8593B", "YELLOW":"#AD7C2D", "GREEN":"#287B76"}[v[5]] for v in margins],
-                customdata=[[v[2],v[3],v[4],v[6]] for v in margins],
-                hovertemplate="%{y}<br>预测 %{customdata[0]:.8g} %{customdata[2]}<br>限值 %{customdata[1]} %{customdata[2]}<br>余量 %{x:.2f}% · %{customdata[3]}<extra></extra>"))
-            fig_qa.update_layout(height=max(360, 37*len(margins)+95), xaxis_title="相对限值的余量 (%)",
-                                 yaxis=dict(autorange="reversed", automargin=True), plot_bgcolor="#FCFDFC",
-                                 margin=dict(l=30,r=24,t=16,b=48))
-            st.caption("下限使用（预测值 − 下限）÷ 下限，上限使用（上限 − 预测值）÷ 上限。零表示贴线。图中仅含已启用且限值为正的单侧指标。")
-            st.plotly_chart(fig_qa, width="stretch", key="recipe_margin_chart")
-
-    with tab4:
-        trs = "".join(
-            f"<tr><td><b>{escape(it.batch_id)}</b> {escape(it.storage_unit_id)}</td><td>{escape(it.qty_display)}</td><td style='text-align:center;'>{it.pieces_count}</td>"
-            f"<td style='text-align:center;'>{int(round(it.bloom))}</td><td style='text-align:center;'>{it.viscosity:.2f}</td>"
-            f"<td>{escape(it.order_remark)}</td></tr>"
-            for it in sol_active.items
-        )
-        mesh_options = dict.fromkeys(["8目", "20目", "30目", "40目", "50目", "60目", req.mesh_size])
-        bag_options = dict.fromkeys(["常规外袋", "白纸袋", "英文袋", "常规吨袋", "空白吨袋", "益心专用袋", "仙乐专用袋", req.bag_type])
-        mesh_html = "，".join(f"{'☑' if value == req.mesh_size else '□'}{escape(value)}" for value in mesh_options)
-        bag_html = "，".join(f"{'☑' if value == req.bag_type else '□'}{escape(value)}" for value in bag_options)
-
-        if report.is_strictly_feasible and sol_active.can_issue_order:
-            st.markdown(f"#### 🖨️ 标准《明胶批包装（配制、混合）生产指令》(`NO:RSOP-MD-014A2`)")
-            doc_title = "明胶批包装（配制、混合）生产指令"
-            doc_code = f"NO:RSOP-MD-014A2 ｜ 方案编号:{sol_active.solution_id}"
-        else:
-            st.markdown(f"#### 📋 配方领料组成预览（配方预览 · 未生成正式生产指令）")
-            doc_title = "明胶混配领料组成预览表（配方预览）"
-            doc_code = f"未生成正式生产指令 ｜ 方案编号:{sol_active.solution_id}"
-
-        st.markdown(
-            f"""
-            <div class="rsop-box">
-                <div style="text-align:center; font-size:20px; font-weight:bold;">福建省福宁浦生物科技有限公司</div>
-                <div style="text-align:center; font-size:24px; font-weight:bold; margin:6px 0;">{doc_title}</div>
-                <div style="text-align:right; font-size:15px; font-weight:bold;">{doc_code}</div>
-                <table class="rsop-table">
-                <tr><td width="16%"><b>产品名称</b></td><td colspan="5">{escape(req.product_name)}</td></tr>
-                    <tr>
-                    <td><b>产品规格</b></td><td><b>{escape(req.spec)}</b></td>
-                    <td><b>批 号</b></td><td><b>{escape(req.batch_no)}</b></td>
-                        <td><b>生产日期</b></td><td>{escape(req.prod_date)}</td>
-                    </tr>
-                    <tr>
-                        <td><b>包装规格</b></td><td>{escape(req.pack_spec)}</td>
-                        <td><b>批 量</b></td><td colspan="3">目标 {req.target_weight_kg:,} kg；实投 {sol_active.total_kg:,} kg</td>
-                    </tr>
-                    <tr><td colspan="6" style="text-align:center; font-weight:bold; background:#f8fafc; font-size:17px;">配 料 计 算 量</td></tr>
-                    <tr><th>半成品批号</th><th>数量 / Kg</th><th>领用数 / 件</th><th>冻力 / g</th><th>粘度 / mPa·s</th><th>车间整拿与拆包指引</th></tr>
-                    {trs}
-                    <tr style="font-weight:bold; background:#eff6ff;">
-                        <td>合计 / 加权指标</td><td>{sol_active.total_kg:,}</td>
-                        <td style="text-align:center;">{sol_active.total_pieces}</td>
-                        <td style="text-align:center;">{sol_active.effective_bloom:.1f}</td>
-                        <td style="text-align:center;">{sol_active.effective_visc:.2f}</td>
-                        <td>共拆零 {sol_active.split_bag_count} 袋 ｜ 策略：{sol_active.strategy_name}</td>
-                    </tr>
-                    <tr><td><b>颗粒目数</b></td><td colspan="5">{mesh_html}，□____目</td></tr>
-                    <tr><td><b>包装袋</b></td><td colspan="5">{bag_html}，□________袋</td></tr>
-                    <tr><td><b>备注：</b></td><td colspan="5">{escape(req.order_note)}</td></tr>
-                </table>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if not sol_active.can_issue_order and sol_active.issuance_block_reasons:
-            with st.expander("查看当前方案未触发正式签发的质量数据明细", expanded=False):
-                for br in sol_active.issuance_block_reasons:
-                    st.markdown(f"- {br}")
+    with panels[1]:
+        st.markdown(f"#### 方案 {active_plan_idx + 1} · 投料明细")
+        st.dataframe(ingredient_rows(req, sol_active), hide_index=True, width="stretch")
+    if sol_active.qa_checks:
+        with panels[2]:
+            st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")

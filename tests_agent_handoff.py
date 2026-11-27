@@ -70,14 +70,9 @@ class Handoff(unittest.TestCase):
         )
         rows = list(wb.active.values)
         wb.close()
-        i = next(
-            i
-            for i, r in enumerate(rows)
-            if r[6:8] == ("库位 / 库存单元", "实际投料 (kg)")
-        )
-        self.assertEqual(
-            {r[6]: r[7] for r in rows[i + 1 : i + 3]}, {"A": 500, "B": 500}
-        )
+        i = next(i for i, row in enumerate(rows) if row[:2] == ("批号", "库位"))
+        self.assertEqual({row[1]: row[3] for row in rows[i + 1:i + 3]}, {"A": 500, "B": 500})
+        self.assertNotIn("铬", str(rows))
         selection["arguments"]["solution_id"] = "wrong"
         self.assertEqual(
             execute_tool(selection, self.pool, report=data)["error"]["code"],
@@ -91,6 +86,38 @@ class Handoff(unittest.TestCase):
             execute_tool(selection, self.pool, report={})["error"]["code"],
             "NO_STRICT_REPORT",
         )
+
+    def test_recipe_scope_matches_fixed_capacity_and_download(self):
+        from src.agent_tools import make_capacity_call
+        from src.recipe_charts import batch_comparison_html
+
+        # Missing raw readings have large placeholder values. They must not
+        # change a recipe whose only quality target is moisture.
+        pool = [replace(b, so2=None, chromium=None, so2_calc=999., chromium_calc=999.) for b in self.pool]
+        snapshot = compute_inventory_snapshot_hash(pool)
+        for params, expected in (({}, set()), ({"moisture_max": 15.}, {"moisture"}),
+                                 ({"bloom_min": 232., "bloom_max": 234., "bloom_target": 233.}, {"bloom"})):
+            call = make_solve_call(dict(params, target_weight_kg=1000), snapshot, 1)
+            report = solve_call(pool, call)
+            self.assertTrue(report.is_strictly_feasible)
+            scoped = report.to_agent_dict()["solutions"][0]
+            self.assertEqual({q["metric_key"] for q in scoped["qa_checks"]}, expected)
+            self.assertFalse(scoped["can_issue_order"])
+            self.assertNotIn("so2_calc", scoped["items"][0])
+            self.assertNotIn("weighted_chromium", scoped)
+            req = apply_spec_defaults(report.effective_request)
+            if expected == {"bloom"}:
+                self.assertNotIn("勃氏粘度", batch_comparison_html(req, report.solutions[0]))
+            book = load_workbook(BytesIO(export_multi_plan_excel(req, pool, report)), read_only=True)
+            cells = str(list(book.active.values))
+            book.close()
+            for word in ("二氧化硫", "铬", "质检", "签发", "勃氏粘度"):
+                self.assertNotIn(word, cells)
+            cap = execute_tool(make_capacity_call(params, snapshot, 2, 1, 500), pool)
+            self.assertEqual(cap["multiple"]["feasible_kg"], 1000)
+            for run in cap["multiple"]["recipes"]:
+                self.assertEqual(set(run["predicted_quality"]), expected)
+                self.assertNotIn("missing_safety_fields", run["items"][0])
 
     def test_wire_validation(self):
         self.assertEqual({t["name"] for t in tool_definitions()}, {"blend_select_v1", "blend_solve_v1", "blend_capacity_v1"})

@@ -267,6 +267,7 @@ class BlendRequest:
     min_split_kg: int = 20
     preferred_strategy: str = "balanced"
     use_calibration: bool = False
+    recipe_only: bool = False
     disabled_quality: List[str] = field(default_factory=list)
     preferred_strategies: List[str] = field(default_factory=list)
 
@@ -283,6 +284,20 @@ class BlendRequest:
         d = asdict(self)
         for meta_k in ("auto_completed_fields", "effective_field_sources", "parse_errors", "unknown_spec_missing_core"):
             d.pop(meta_k, None)
+        if self.recipe_only:
+            for name in list(d):
+                metric = name.removesuffix("_target").removesuffix("_min").removesuffix("_max")
+                if metric in self.disabled_quality:
+                    del d[name]
+            for name in ("so2_max", "pack_spec", "mesh_size", "bag_type", "mix_hours", "prod_date", "order_note"):
+                d.pop(name)
+            spec_defaults = SPEC_KNOWLEDGE_BASE.get(self.spec, {})
+            for name in ("peroxide_max", "chromium_max", "batch_so2_max", "batch_moisture_max",
+                         "batch_trans_450_min", "allow_pending_micro", "allow_unmeasured_safety"):
+                if d[name] == spec_defaults.get(name, self.__dataclass_fields__[name].default):
+                    d.pop(name)
+        else:
+            d.pop("recipe_only")
         if not d["disabled_quality"]:
             d.pop("disabled_quality")
         if not d["preferred_strategies"]:

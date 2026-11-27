@@ -53,8 +53,9 @@ def _quality(pool, req):
             for bound, attribute, _ in QUALITY_BOUNDS
         }
     )
-    measures["so2_max"] = [b.effective_so2 for b in pool]
-    measures["chromium_max"] = [b.effective_chromium for b in pool]
+    if not req.recipe_only:
+        measures["so2_max"] = [b.effective_so2 for b in pool]
+        measures["chromium_max"] = [b.effective_chromium for b in pool]
     return {
         bound: (
             min(
@@ -227,9 +228,11 @@ def _read_plan(pool, req, runs, quality, vector, minimum, cap):
                         "source": b.source,
                         "used_kg": amount,
                         "bags": bags,
-                        "imputed_fields": b.imputed_fields,
-                        "missing_safety_fields": b.missing_safety_fields,
-                        "is_reconstructed_demo": b.is_reconstructed_demo,
+                        **({} if req.recipe_only else {
+                            "imputed_fields": b.imputed_fields,
+                            "missing_safety_fields": b.missing_safety_fields,
+                            "is_reconstructed_demo": b.is_reconstructed_demo,
+                        }),
                     }
                 )
         total = sum(amounts)
@@ -268,6 +271,8 @@ def _read_plan(pool, req, runs, quality, vector, minimum, cap):
         )
         if not valid:
             raise ValueError("配方工艺约束复核失败")
+        if req.recipe_only and "bloom_spread" not in req.disabled_quality:
+            enabled_qualities["bloom_spread"] = max(blooms) - min(blooms)
         plan.append(
             {
                 "run": len(plan) + 1,

@@ -163,8 +163,8 @@ class RecipeSolution:
     weighted_ph: float
     weighted_cond: float
     weighted_iph: float
-    weighted_so2: float
-    weighted_chromium: float
+    weighted_so2: Optional[float]
+    weighted_chromium: Optional[float]
     weighted_trans_450: float
     weighted_trans_620: float
     weighted_black: float
@@ -258,7 +258,11 @@ class OptimizationReport:
                 return [json_value(item) for item in value]
             return value
 
-        return json_value(asdict(self))
+        result = json_value(asdict(self))
+        if self.effective_request.get("recipe_only"):
+            from .recipe_output import project_report
+            project_report(result)
+        return result
 
 
 def resolve_selected_solution(
@@ -675,9 +679,9 @@ def _check_single_batch_l0(b: BatchItem, req: BlendRequest) -> List[Tuple[str, s
     elif "chromium" not in invalid_fields and b.chromium > eff_cr_limit + 1e-9:
         issues.append(("单批铬超标", f"铬={b.chromium} ppm > 准入红线 {eff_cr_limit} ppm"))
 
-    if "moisture" not in invalid_fields and b.moisture > req.batch_moisture_max + 1e-9:
+    if (not req.recipe_only or "moisture" not in req.disabled_quality) and "moisture" not in invalid_fields and b.moisture > req.batch_moisture_max + 1e-9:
         issues.append(("单批水份初筛超标", f"水份={b.moisture}% > 单批初筛上限 {req.batch_moisture_max}%"))
-    if "trans_450" not in invalid_fields and b.trans_450 < req.batch_trans_450_min - 1e-9:
+    if (not req.recipe_only or "trans_450" not in req.disabled_quality) and "trans_450" not in invalid_fields and b.trans_450 < req.batch_trans_450_min - 1e-9:
         issues.append(("单批透光率初筛不足", f"450nm透光率={b.trans_450}% < 单批初筛下限 {req.batch_trans_450_min}%"))
 
     if b.micro_status == "FAIL" or raw_micro_status == "FAIL":
@@ -794,15 +798,16 @@ def filter_and_precheck(
         )
         return eligible, reasons, False, "LOCKED_WEIGHT_EXCEEDS_ORDER", "下单/工艺员", "减少锁定必用批次数量或调增订单目标批量。", blocking_errors, warnings
 
-    so2_min_pool = min(b.effective_so2 for b in usable_batches)
-    if so2_min_pool > req.so2_max + 1e-9:
-        blocking_errors.append(f"【安全红线不可达】候选池最低二氧化硫为 {so2_min_pool:.1f} ppm，高于成品红线 {req.so2_max:.1f} ppm（安全红线禁止弹性放宽）。")
-        return eligible, reasons, False, "SAFETY_REDLINE_UNREACHABLE", "QC质检/质量负责人", "调拨低二氧化硫原料批次入库，安全红线不可放宽。", blocking_errors, warnings
+    if not req.recipe_only:
+        so2_min_pool = min(b.effective_so2 for b in usable_batches)
+        if so2_min_pool > req.so2_max + 1e-9:
+            blocking_errors.append(f"【安全红线不可达】候选池最低二氧化硫为 {so2_min_pool:.1f} ppm，高于成品红线 {req.so2_max:.1f} ppm（安全红线禁止弹性放宽）。")
+            return eligible, reasons, False, "SAFETY_REDLINE_UNREACHABLE", "QC质检/质量负责人", "调拨低二氧化硫原料批次入库，安全红线不可放宽。", blocking_errors, warnings
 
-    cr_min_pool = min(b.effective_chromium for b in usable_batches)
-    if cr_min_pool > req.chromium_max + 1e-9:
-        blocking_errors.append(f"【安全红线不可达】候选池最低铬含量为 {cr_min_pool:.2f} ppm，高于国标红线 {req.chromium_max:.2f} ppm（安全红线禁止弹性放宽）。")
-        return eligible, reasons, False, "SAFETY_REDLINE_UNREACHABLE", "QC质检/质量负责人", "调拨低铬合格半成品入库，安全红线不可放宽。", blocking_errors, warnings
+        cr_min_pool = min(b.effective_chromium for b in usable_batches)
+        if cr_min_pool > req.chromium_max + 1e-9:
+            blocking_errors.append(f"【安全红线不可达】候选池最低铬含量为 {cr_min_pool:.2f} ppm，高于国标红线 {req.chromium_max:.2f} ppm（安全红线禁止弹性放宽）。")
+            return eligible, reasons, False, "SAFETY_REDLINE_UNREACHABLE", "QC质检/质量负责人", "调拨低铬合格半成品入库，安全红线不可放宽。", blocking_errors, warnings
 
     b_vals = [_effective_bv(b, req.use_calibration)[0] for b in usable_batches]
     v_vals = [_effective_bv(b, req.use_calibration)[1] for b in usable_batches]
@@ -1011,10 +1016,11 @@ def _construct_milp_context(
     min_batches_lb = float(max(1, math.ceil(TW / max(1.0, float(max_single_stock)))))
     mb.add_constr({yi: 1.0 for yi in lot_y_vars}, lb=min_batches_lb)
 
-    eff_cr_limit = min(req.chromium_max, STATUTORY_SAFETY_CEILINGS["chromium_max"])
-    eff_so2_limit = min(req.so2_max, STATUTORY_SAFETY_CEILINGS["so2_max"])
-    mb.add_constr({x_vars[i]: cand[i].effective_so2 - eff_so2_limit for i in range(n)}, ub=0.0)
-    mb.add_constr({x_vars[i]: cand[i].effective_chromium - eff_cr_limit for i in range(n)}, ub=0.0)
+    if not req.recipe_only:
+        eff_cr_limit = min(req.chromium_max, STATUTORY_SAFETY_CEILINGS["chromium_max"])
+        eff_so2_limit = min(req.so2_max, STATUTORY_SAFETY_CEILINGS["so2_max"])
+        mb.add_constr({x_vars[i]: cand[i].effective_so2 - eff_so2_limit for i in range(n)}, ub=0.0)
+        mb.add_constr({x_vars[i]: cand[i].effective_chromium - eff_cr_limit for i in range(n)}, ub=0.0)
 
     slacks_by_layer: Dict[str, Dict[str, Tuple[int, float]]] = {"L1": {}, "L2": {}, "L3": {}}
 
@@ -1373,8 +1379,9 @@ def _extract_solution(
     # the solver's auxiliary slacks (unoptimized slack variables can be oversized).
     measured = {key: w_avg(lambda d: getattr(d, attr)) for key, attr, _ in QUALITY_BOUNDS}
     measured.update(bloom_min=eff_bloom, bloom_max=eff_bloom, visc_min=eff_visc, visc_max=eff_visc,
-                    max_batches=len(lot_weights), max_split_bags=len(v_active), bloom_spread_max=bloom_spread,
-                    so2_max=w_avg(lambda d: d.so2_calc), chromium_max=w_avg(lambda d: d.chromium_calc))
+                    max_batches=len(lot_weights), max_split_bags=len(v_active), bloom_spread_max=bloom_spread)
+    if not req.recipe_only:
+        measured.update(so2_max=w_avg(lambda d: d.so2_calc), chromium_max=w_avg(lambda d: d.chromium_calc))
     measured["min_batches"] = len(lot_weights)
     measured["demo_share_max"] = 100 * sum(d.used_kg for d in details if d.is_reconstructed_demo) / tot_kg
     if req.max_weight_spread_kg is not None:
@@ -1393,38 +1400,41 @@ def _extract_solution(
         violations["min_use_kg"] = underweight
 
     block_reasons: List[str] = []
-    if req.disabled_quality:
-        block_reasons.append("本单停用质量指标（" + "、".join(req.disabled_quality) + "），须按已批准的成品规格复核。")
-    if elastic or len(violations) > 0:
-        block_reasons.append("当前为弹性松弛诊断参考候选（违反原始严格约束），禁止作为生产指令签发")
-    demo_batches = [d.batch_id for d in details if d.is_reconstructed_demo]
-    if demo_batches:
-        block_reasons.append(f"含历史核销台账演示重建批次 ({', '.join(demo_batches[:4])})，需使用真实盘点库存后签发")
-    perox_nonzero = [d.batch_id for d in details if d.peroxide is not None and d.peroxide > STATUTORY_SAFETY_CEILINGS["peroxide_issuable_max"] + 1e-9]
-    if perox_nonzero:
-        block_reasons.append(f"含过氧化物实测值 > 0 的批次 ({', '.join(perox_nonzero[:4])})，违反现行‘不得显蓝色(=0)’签发红线")
-    pending_micro_b = [f"{d.batch_id}({d.micro_status})" for d in details if d.micro_status != "PASS"]
-    if pending_micro_b:
-        block_reasons.append(f"含微生物非 PASS 批次 [{', '.join(pending_micro_b)}]，须实验室复检合格确认后签发")
-    missing_saf_b = []
-    for d in details:
-        missing = list(d.missing_safety_fields)
-        for key, label in (("peroxide", "过氧化物"), ("so2", "二氧化硫"), ("chromium", "铬")):
-            if getattr(d, key) is None and not any(label in name for name in missing):
-                missing.append(label)
-        if missing:
-            missing_saf_b.append(f"{d.batch_id}({','.join(missing)})")
-    if missing_saf_b:
-        block_reasons.append(f"入选批次存在未检/待确认安全字段 [{'; '.join(missing_saf_b)}]，须 QC 核准确认")
-    imputed_b = [f"{d.batch_id}({','.join(d.imputed_fields)})" for d in details if d.imputed_fields]
-    if imputed_b:
-        block_reasons.append(f"入选批次存在分位数保守预估字段 [{'; '.join(imputed_b)}]，不可用预估值直接签发")
+    if not req.recipe_only:
+        if req.disabled_quality:
+            block_reasons.append("本单停用质量指标（" + "、".join(req.disabled_quality) + "），须按已批准的成品规格复核。")
+        if elastic or len(violations) > 0:
+            block_reasons.append("当前为弹性松弛诊断参考候选（违反原始严格约束），禁止作为生产指令签发")
+        demo_batches = [d.batch_id for d in details if d.is_reconstructed_demo]
+        if demo_batches:
+            block_reasons.append(f"含历史核销台账演示重建批次 ({', '.join(demo_batches[:4])})，需使用真实盘点库存后签发")
+        perox_nonzero = [d.batch_id for d in details if d.peroxide is not None and d.peroxide > STATUTORY_SAFETY_CEILINGS["peroxide_issuable_max"] + 1e-9]
+        if perox_nonzero:
+            block_reasons.append(f"含过氧化物实测值 > 0 的批次 ({', '.join(perox_nonzero[:4])})，违反现行‘不得显蓝色(=0)’签发红线")
+        pending_micro_b = [f"{d.batch_id}({d.micro_status})" for d in details if d.micro_status != "PASS"]
+        if pending_micro_b:
+            block_reasons.append(f"含微生物非 PASS 批次 [{', '.join(pending_micro_b)}]，须实验室复检合格确认后签发")
+        missing_saf_b = []
+        for d in details:
+            missing = list(d.missing_safety_fields)
+            for key, label in (("peroxide", "过氧化物"), ("so2", "二氧化硫"), ("chromium", "铬")):
+                if getattr(d, key) is None and not any(label in name for name in missing):
+                    missing.append(label)
+            if missing:
+                missing_saf_b.append(f"{d.batch_id}({','.join(missing)})")
+        if missing_saf_b:
+            block_reasons.append(f"入选批次存在未检/待确认安全字段 [{'; '.join(missing_saf_b)}]，须 QC 核准确认")
+        imputed_b = [f"{d.batch_id}({','.join(d.imputed_fields)})" for d in details if d.imputed_fields]
+        if imputed_b:
+            block_reasons.append(f"入选批次存在分位数保守预估字段 [{'; '.join(imputed_b)}]，不可用预估值直接签发")
 
     is_strict = (not elastic) and (len(violations) == 0)
-    can_issue = is_strict and (len(block_reasons) == 0)
+    can_issue = not req.recipe_only and is_strict and (len(block_reasons) == 0)
 
     if not is_strict:
         disp_code, disp_label = "DIAGNOSTIC_REFERENCE_ONLY", "诊断参考 · 禁止签发"
+    elif req.recipe_only:
+        disp_code, disp_label = "RECIPE_ONLY", "配方方案"
     elif can_issue:
         disp_code, disp_label = "ISSUABLE_AUDIT_READY", "可进入签发审核"
     else:
@@ -1484,8 +1494,8 @@ def _extract_solution(
         weighted_ph=round(w_avg(lambda d: d.ph), 2),
         weighted_cond=round(w_avg(lambda d: d.conductivity), 1),
         weighted_iph=round(w_avg(lambda d: d.iph), 2),
-        weighted_so2=round(w_avg(lambda d: d.so2_calc), 2),
-        weighted_chromium=round(w_avg(lambda d: d.chromium_calc), 3),
+        weighted_so2=None if req.recipe_only else round(w_avg(lambda d: d.so2_calc), 2),
+        weighted_chromium=None if req.recipe_only else round(w_avg(lambda d: d.chromium_calc), 3),
         weighted_trans_450=round(w_avg(lambda d: d.trans_450), 2),
         weighted_trans_620=round(w_avg(lambda d: d.trans_620), 2),
         weighted_black=round(w_avg(lambda d: d.black_spots), 2),
@@ -1647,8 +1657,9 @@ def build_qa_checks(sol: RecipeSolution, req: BlendRequest, measured: Optional[D
             bloom_min=sum(item.used_kg * item.bloom * factors.get(item.source, (1, 1))[0] for item in sol.items) / total,
             visc_min=sum(item.used_kg * item.viscosity * factors.get(item.source, (1, 1))[1] for item in sol.items) / total,
             bloom_spread_max=max(item.bloom for item in sol.items)-min(item.bloom for item in sol.items),
-            so2_max=average("so2_calc"), chromium_max=average("chromium_calc"),
         )
+        if not req.recipe_only:
+            measured.update(so2_max=average("so2_calc"), chromium_max=average("chromium_calc"))
     checks: List[QualityCheckItem] = []
 
     def check_range(key: str, name: str, val: float, lo: float, hi: float, unit: str, tgt: Optional[float] = None) -> None:
@@ -1695,8 +1706,9 @@ def build_qa_checks(sol: RecipeSolution, req: BlendRequest, measured: Optional[D
     check_min("trans_620", "透光率 (620nm)", measured["trans_620_min"], req.trans_620_min, "%")
     check_max("black", "物理杂质·黑点", measured["black_max"], req.black_max, "个")
     check_max("fiber", "物理杂质·纤维", measured["fiber_max"], req.fiber_max, "根")
-    check_max("so2", "加权二氧化硫 (L0红线)", measured["so2_max"], req.so2_max, "ppm")
-    check_max("chromium", "加权铬含量 (L0红线)", measured["chromium_max"], req.chromium_max, "ppm")
+    if not req.recipe_only:
+        check_max("so2", "加权二氧化硫 (L0红线)", measured["so2_max"], req.so2_max, "ppm")
+        check_max("chromium", "加权铬含量 (L0红线)", measured["chromium_max"], req.chromium_max, "ppm")
     estimated_metrics = {field for item in sol.items for field in item.imputed_fields}
     if any(item.so2 is None for item in sol.items):
         estimated_metrics.add("so2")

@@ -236,6 +236,21 @@ def render_model(req, quality_labels, pool):
             st.error(message)
         return
     eligible, reasons, _, _, _, _, blocks, warnings = filter_and_precheck(pool, req)
+    if req.recipe_only:
+        st.markdown("**投料范围**")
+        st.latex(rf"{req.target_weight_kg} \le \sum_i x_i \le {req.target_weight_kg + req.weight_overflow_kg}")
+        active = [row for row in quality_rows(req) if row["本单状态"] == "启用"]
+        if active:
+            st.markdown("**本单质量要求**")
+            st.dataframe(active, hide_index=True, width="stretch")
+            if any(row["计算口径"] != "入选库存原始冻力最大值 − 最小值" for row in active):
+                st.latex(r"\bar q=\frac{\sum_i q_ix_i}{\sum_i x_i}")
+        if req.max_weight_spread_kg is not None:
+            st.latex(rf"\max_{{b\in S}}X_b-\min_{{b\in S}}X_b\le {req.max_weight_spread_kg}")
+        for mode in req.preferred_strategies or [req.preferred_strategy]:
+            st.write(STRATEGY_LABELS[mode], "·", STRATEGY_PROFILES[mode][1])
+            st.latex(objective_formula(mode, req))
+        return
     selection, quality, admission, objectives, diagnostics = st.tabs(
         ["选材与配比", "成品质量指标", "逐批准入", "本单目标函数", "诊断与签发"]
     )

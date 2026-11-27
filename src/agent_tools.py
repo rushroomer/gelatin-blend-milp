@@ -5,7 +5,7 @@ from dataclasses import fields
 
 from .capacity import FIXED_ORDER_FIELDS, capacity_report
 from .data_loader import (
-    ALLOWED_REQUEST_FIELDS,
+    ALLOWED_REQUEST_FIELDS, OPTIONAL_QUALITY,
     BlendRequest,
     apply_spec_defaults,
     compute_inventory_snapshot_hash,
@@ -84,6 +84,21 @@ def _validate_fields(order):
             raise ToolCallError("INVALID_CALL", f"字段 {key} 需要有限数")
 
 
+def _request(params, pool):
+    # Previously exported comprehensive calls identify their product-wide QC limits.
+    recipe_only = params.get("recipe_only", "so2_max" not in params and "chromium_max" not in params)
+    if not recipe_only:
+        return apply_spec_defaults(params)
+    if "so2_max" in params:
+        raise ToolCallError("INVALID_CALL", "综合质检请求请使用 recipe_only=false")
+    neutral = dict(recipe_only=True, preferred_strategy="feasible_only", min_use_kg=0,
+                   max_batches=max(1, len(pool)), min_split_kg=1, max_split_bags=len(pool),
+                   allowed_sources=sorted({b.source for b in pool}), weight_overflow_kg=0)
+    requested = {k.removesuffix("_target").removesuffix("_min").removesuffix("_max") for k in params}
+    neutral["disabled_quality"] = [k for k in OPTIONAL_QUALITY if k not in requested]
+    return apply_spec_defaults({**neutral, **params})
+
+
 def make_capacity_call(
     conditions, snapshot, max_runs=None, min_run_kg=1, max_run_kg=None, budget=20
 ):
@@ -138,7 +153,7 @@ def capacity_call(pool, call):
         or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
     ):
         raise ToolCallError("INVALID_CALL", "求解时限必须在 0–20 秒内")
-    req = apply_spec_defaults(dict(conditions, preferred_strategy="feasible_only"))
+    req = _request(dict(conditions, preferred_strategy="feasible_only"), pool)
     return capacity_report(pool, req, runs, minimum, maximum, budget)
 
 
@@ -171,7 +186,7 @@ def solve_call(pool, call):
         raise ToolCallError("INVALID_CALL", "solve_budget_seconds 必须在 0–20 秒内")
     return run_optimization_pipeline(
         pool,
-        apply_spec_defaults(order),
+        _request(order, pool),
         max_solutions=limit,
         solve_budget_seconds=budget,
     )
