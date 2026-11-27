@@ -37,6 +37,7 @@ from src.data_loader import (
 )
 from src.agent_tools import SELECT, make_solve_call, solve_call
 from src.capacity_view import render_capacity
+from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
 from src.recipe_charts import quality_map
@@ -881,7 +882,7 @@ elif cur_step == 3:
         st.error("；".join(req.parse_errors))
     if st.button("开始计算", key="start_solve", type="primary", disabled=bool(req.parse_errors)):
         with st.spinner("正在校验约束并求解配方 · 整单计算预算 20 秒…", show_time=True):
-            report = solve_call(pool, call)
+            report = run_with_live_progress(solve_call, pool, call)
         st.session_state.update(
             last_report=report, last_req=req, last_req_sig=req.to_dict(),
             selected_sol_id=report.solutions[0].solution_id if report.is_strictly_feasible else None,
@@ -1003,6 +1004,7 @@ else:
         if rows:
             st.markdown("#### 同一订单的选材对照")
             st.dataframe(rows, hide_index=True, width="stretch")
+    render_replay(report.to_agent_dict())
     _show_relaxations(report)
     _render_agent_result(report)
 

@@ -7,6 +7,7 @@ import streamlit as st
 from .agent_tools import execute_tool, make_capacity_call
 from .capacity import capacity_conditions
 from .data_loader import OPTIONAL_QUALITY, compute_inventory_snapshot_hash
+from .replay_view import render_replay, run_with_live_progress
 
 
 def render_capacity(pool, request, apply_example):
@@ -57,7 +58,10 @@ def render_capacity(pool, request, apply_example):
         )
         if st.button("计算单配方和多配方最大产量", key="capacity_solve"):
             with st.spinner("正在按当前库存联合求解，并逐套核对配方…"):
-                st.session_state["capacity_result"] = (call, execute_tool(call, pool))
+                st.session_state["capacity_result"] = (
+                    call,
+                    run_with_live_progress(execute_tool, call, pool),
+                )
         saved = st.session_state.get("capacity_result")
         if not saved or saved[0] != call:
             return
@@ -108,6 +112,7 @@ def render_capacity(pool, request, apply_example):
         st.caption(
             "结果按模型预测的混配投料量计，不含生产损耗。每套配方的质量预测与库存用量均可在计算记录中复核。"
         )
+        render_replay(report)
         with st.expander("查看 AI 调用及完整计算记录"):
             st.json(call)
             st.json(report)

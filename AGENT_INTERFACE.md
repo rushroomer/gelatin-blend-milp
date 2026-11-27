@@ -69,3 +69,11 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - 后驱按每个场景的 `status` 表述结果。`OPTIMAL` 表示已核验配方达到数学上界；`FEASIBLE_LIMIT` 报告已找到重量 `feasible_kg` 和上界 `upper_bound_kg`；`TIMEOUT_UNKNOWN` 表示搜索尚未找到正产量，最大值仍待确定。只有最优上下界均为零才报告可配 0 kg。`SOLVER_ERROR` 应提示计算异常。
 - `recipes[]` 依次给出每套总重、按批号合计的投料量、批间重量差和启用的质量预测。其 `items[]` 给出库位、库存表行、补估和安全缺测字段，以及以原袋为索引的使用前重量、实投量和余量。后驱可据此复算质量与用料。产能报告均为预览，`can_issue_order=false`。
 - 顶层 `INVALID_INPUT` 和 `PRECHECK_BLOCKED` 表示输入或库存未通过检查。未知字段、错误类型、过期快照沿用现有工具错误格式。整个测算共享求解时限，页面显示的「已证最大」须逐场景读取。运行 `python tests_capacity.py` 可重放独立穷举对照。
+
+## 读取求解回放
+
+已运行的独立定量策略在 `strategy_runs[].search_trace` 返回搜索记录。产量测算在 `single.search_trace` 和 `multiple.search_trace` 返回对应记录。提前判零、库存拦截或跳过的策略可能没有轨迹。后驱应兼容缺少此字段的历史报告。
+
+- `direction` 为 `min` 或 `max`，`unit` 给出本场景目标的单位。`model` 在进入原生求解器时记录变量、整数变量和约束数量。`events[].ms` 是该场景开始后实际经过的毫秒。
+- `candidate` 和 `bound` 来自 HiGHS 回调。按改进或抽样记录界限，长轨迹保留最多 96 个时刻。`best` 为当时最佳目标值，`bound` 为理论界限，未知量为 null。节点数指求解器处理的搜索节点。容量场景从库存与设备的已知上界开始，多套计算可继承单套可行方案。
+- `mix` 按套列出本时刻候选配方中每个批号的投料 kg。过程候选用于解释搜索，最终业务结论沿用场景状态与核验后的配方。直接获得数学下界证书的策略可以只有开始和结束两条记录。不同策略各自计时，各自解释目标与单位。

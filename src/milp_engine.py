@@ -25,9 +25,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import highspy
 import numpy as np
 
+from .search_trace import SearchTrace, lot_mix
 from .data_loader import (
     INTERNAL_META_FIELDS,
     SOURCE_CALIBRATION,
+    STRATEGY_LABELS,
     STATUTORY_SAFETY_CEILINGS,
     BatchItem,
     BlendRequest,
@@ -213,6 +215,7 @@ class StrategyRun:
     primal_bound: Optional[float] = None
     dual_bound: Optional[float] = None
     optimality_proof: str = ""
+    search_trace: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -333,6 +336,8 @@ class _HighsBuilder:
         self.time_limit = float(time_limit)
         self.mip_rel_gap = float(mip_rel_gap)
         self.mip_abs_gap = float(mip_abs_gap)
+        self.trace = None
+        self.composition = None
         self.n_vars = 0
         self.col_lb: List[float] = []
         self.col_ub: List[float] = []
@@ -412,11 +417,15 @@ class _HighsBuilder:
                 np.array(values, dtype=np.float64),
             )
 
+        if self.trace is not None:
+            self.trace.bind(h, self, self.composition)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return h, highspy.HighsModelStatus.kTimeLimit
         h.setOptionValue("time_limit", remaining)
         h.run()
+        if self.trace is not None and h.getInfo().mip_node_count >= 0:
+            self.trace.nodes = int(h.getInfo().mip_node_count)
         return h, h.getModelStatus()
 
     def _verify_solution_vector(self, vec: np.ndarray) -> Tuple[bool, float, float]:
@@ -1556,6 +1565,7 @@ def solve_strict_single(
     exclude_bag_cuts: Optional[List[Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]]] = None,
     time_limit: float = 1.4,
     sol_id: str = "SOL-1",
+    trace: Optional[SearchTrace] = None,
 ) -> Tuple[str, Optional[RecipeSolution], List[int], Optional[Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]]]:
     t0 = time.monotonic()
     if time_limit <= 0:
@@ -1570,6 +1580,9 @@ def solve_strict_single(
         elastic=False, balance_weights=strategy_code == "uniform_weights", time_limit=time_limit, mip_rel_gap=0.0, mip_abs_gap=1e-8,
     )
     _apply_business_objective(ctx, cand, req, strategy_code, scale=1.0)
+    if trace is not None:
+        ctx.mb.trace = trace
+        ctx.mb.composition = lambda vec: lot_mix(([round(vec[v]) for v in ctx.x_vars],), cand)
     outcome = ctx.mb.solve(deadline=t0 + time_limit)
     elapsed_ms = (time.monotonic() - t0) * 1000.0
     if outcome.values is not None and outcome.status in VALID_SOLVE_STATUSES:
@@ -1919,17 +1932,27 @@ def run_optimization_pipeline(
         else:
             slots = min(4, candidate_limit - len(solutions))
         sol_id_str = f"{req_id}-S{len(solutions) + 1}-{mode.upper()}"
+        units = {"compact_batch":"批","min_sources":"种","uniform_weights":"kg","min_pieces":"件",
+                 "min_overweight":"kg","min_split_weight":"kg","min_split":"袋","min_partial_batches":"批"}
+        trace = SearchTrace(unit=units.get(mode,"分"),label=STRATEGY_LABELS[mode]) if independent else None
         st_code, sol, used_idx, bag_cut = solve_strict_single(
             eligible, req, strategy_code=mode,
             exclude_batch_sets=None if independent else seen_batch_sets,
             exclude_bag_cuts=None if independent else seen_bag_cuts,
-            time_limit=seconds_left / slots, sol_id=sol_id_str,
+            time_limit=seconds_left / slots, sol_id=sol_id_str, trace=trace,
         )
         if sol is not None:
             _bind_recipe_id(req_id, sol)
         if independent or attempt_index == 0:
             run = strategy_runs[mode]
             run.solve_status = st_code
+            if trace is not None:
+                run.search_trace = trace.finish(
+                    sol.optimality_proof or st_code if sol else st_code,
+                    sol.primal_bound if sol and math.isfinite(sol.primal_bound) else None,
+                    sol.dual_bound if sol and math.isfinite(sol.dual_bound) else None,
+                    [sol.lot_weights_kg] if sol else [],
+                )
             if sol is not None:
                 previous = solutions_by_signature.get(sol.bag_signature)
                 run.solution_id = previous.solution_id if previous is not None else sol.solution_id

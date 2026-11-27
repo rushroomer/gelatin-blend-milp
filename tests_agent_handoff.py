@@ -159,6 +159,7 @@ class Handoff(unittest.TestCase):
             self.assertFalse(page.exception, [e.message for e in page.exception])
             cap_call, cap_report = page.session_state["capacity_result"]
             self.assertNotIn("target_weight_kg", cap_call["arguments"]["conditions"])
+            self.assertTrue(any("求解记录时间轴" in w.proto.srcdoc for w in page.get("iframe")))
             self.assertEqual(cap_report["single"]["status"], "OPTIMAL")
             self.assertEqual(cap_report["single"]["feasible_kg"], 600)
             self.assertEqual(cap_report["multiple"]["feasible_kg"], 1000)
@@ -181,6 +182,8 @@ class Handoff(unittest.TestCase):
                 if "pipeline_status" in (v := json.loads(widget.value))
             )
             self.assertEqual(rendered["pipeline_status"], "STRICT_FEASIBLE")
+            self.assertTrue(any("求解记录时间轴" in w.proto.srcdoc for w in page.get("iframe")))
+            self.assertEqual(rendered["strategy_runs"][0]["search_trace"]["events"][-1]["mix"],[{"SYN00000":1000}])
             replay = execute_tool(call, page.session_state["pool"])
             for k in (
                 "schema_version",

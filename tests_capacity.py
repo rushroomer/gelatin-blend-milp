@@ -102,6 +102,40 @@ class Capacity(unittest.TestCase):
         self.check(run(p, settings), 100, 200)
         self.check(run(p, settings, maximum=50), 0, 0)
 
+    def test_replay_observations(self):
+        import json
+
+        from src.replay_view import replay_html, replay_scenes
+
+        p = pool_of([2, 2, 4, 5, 5], [230] * 5)
+        p[0] = replace(p[0], batch_id="</script><span>")
+        report = run(p, conditions(), maximum=8)
+        for scenario in ("single", "multiple"):
+            case = report[scenario]
+            trace = case["search_trace"]
+            events = trace["events"]
+            self.assertEqual(
+                (events[0]["kind"], events[-1]["kind"]), ("start", "finish")
+            )
+            self.assertEqual(events[-1]["best"], case["feasible_kg"])
+            self.assertEqual(events[-1]["bound"], case["upper_bound_kg"])
+            self.assertTrue(any(x["kind"] == "candidate" for x in events))
+            self.assertEqual(sorted(x["ms"] for x in events), [x["ms"] for x in events])
+            self.assertLessEqual(len(events), 96)
+            for e in events:
+                self.assertEqual(sum(sum(run.values()) for run in e["mix"]), e["best"])
+                self.assertLessEqual(e["best"], e["bound"])
+        scenes = replay_scenes(report)
+        scenes[0]["scope"] = "</script><span>"
+        html = replay_html(scenes)
+        self.assertNotIn("</script><span>", html)
+        payload = html.split('id="payload">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(payload), scenes)
+        limited = run(p, conditions(), budget=0)["single"]["search_trace"]
+        self.assertEqual(
+            (limited["status"], limited["events"][-1]["bound"]), ("TIMEOUT_UNKNOWN", 18)
+        )
+
     def test_shared_remaining_stock(self):
         p = pool_of([10], [230])
         r = run(p, conditions(max_split_bags=1, min_split_kg=2), maximum=6)

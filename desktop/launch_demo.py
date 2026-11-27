@@ -80,6 +80,9 @@ def check_demo(inventory_path: Path) -> None:
         assert {mode for solution in report.solutions for mode in solution.matched_strategies} == set(strategies)
         payload = json.loads(page.json[0].value)
         assert payload == report.to_agent_dict()
+        replay = next(view.proto.srcdoc for view in page.get("iframe") if "求解记录时间轴" in view.proto.srcdoc)
+        assert "__REPLAY_DATA__" not in replay
+        assert any(run.get("search_trace") for run in payload["strategy_runs"])
         assert [run["strategy_code"] for run in payload["strategy_runs"]] == strategies
         assert any(button.proto.label == "下载结果 JSON" for button in page.get("download_button"))
         book = openpyxl.load_workbook(BytesIO(page.session_state["multi_plan_excel_bytes"]), read_only=True)

@@ -42,7 +42,7 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     files = [PROJECT / name for name in (
         "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py",
         "blend_tool.py", "history_windows.py", "README.md", "requirements.txt",
-        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md",
+        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
     for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
@@ -74,6 +74,7 @@ def main() -> None:
             add_tree(bundle, BASE_PYTHON / "DLLs", "python/DLLs", {"__pycache__"})
             add_tree(bundle, Path(sys.prefix, "Lib", "site-packages"), "python/Lib/site-packages", PACKAGES_SKIP)
             bundle.write(PROJECT / "app.py", "app.py")
+            bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             for path in sorted((PROJECT / "src").glob("*.py")):
                 bundle.write(path, f"src/{path.name}")
             bundle.write(PROJECT / ".streamlit" / "config.toml", ".streamlit/config.toml")

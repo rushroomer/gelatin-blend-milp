@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配方求解回放</title>
+<style>
+:root{color-scheme:dark;--ground:#102627;--panel:#183435;--line:#355252;--ink:#f4f7ee;--soft:#b6cbbe;--mint:#8be8b5;--gold:#ffd48c}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#edf2ed;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1160px;margin:auto;background:var(--ground);border-radius:18px;overflow:hidden;padding:clamp(17px,3vw,34px)}
+header,.row,.legend,.controls,.pacing,.segment{display:flex;align-items:center;gap:10px}.row,header{justify-content:space-between}header{align-items:flex-start;flex-wrap:wrap}
+h1{font-size:clamp(25px,3vw,38px);line-height:1.2;margin:0;letter-spacing:-.04em;font-weight:650}p{margin:5px 0;color:var(--soft)}
+select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid #547271;border-radius:7px;padding:7px 12px;cursor:pointer}
+select{max-width:100%}button:disabled{opacity:.38;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#scope{margin:14px 0 15px;padding:9px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px;color:var(--soft)}
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);gap:14px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+h2{font-size:15px;font-weight:650;margin:0}.legend{font-size:12px;color:var(--soft);gap:15px;flex-wrap:wrap}
+.dot{display:inline-block;width:12px;height:3px;vertical-align:middle;margin:0 4px 2px 0;background:var(--mint)}.dot.gold{background:var(--gold)}
+#plot{display:block;width:100%;height:186px;cursor:crosshair}.metrics{display:flex;gap:clamp(12px,4vw,46px);margin:12px 0 0;flex-wrap:wrap}
+.small{font-size:12px;color:var(--soft)}.num{font:600 clamp(21px,3vw,32px)/1.2 ui-monospace,Consolas,monospace;letter-spacing:-.06em;color:var(--mint)}
+#bound{color:var(--gold)}#moment{color:var(--mint);font-weight:650;font-size:14px}.narrative{font-size:18px;line-height:1.5;margin:8px 0 13px}
+#mix{max-height:226px;overflow:auto;padding-right:4px}#mix .batch{display:grid;grid-template-columns:minmax(0,1fr) minmax(42px,.7fr) auto;gap:9px;align-items:center;margin:3px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.batch span:first-child{overflow-wrap:anywhere}.track{height:6px;background:#284747;border-radius:4px;overflow:hidden}.fill{height:100%;background:#86cda9;border-radius:4px}
+h3{font-size:13px;margin:12px 0 3px}.controls{flex-wrap:wrap;margin-top:14px}#play{background:var(--mint);border-color:var(--mint);color:#102927;font-weight:650;min-width:98px}
+input[type=range]{accent-color:var(--mint);cursor:pointer;min-width:100px;flex:1}output{font:13px ui-monospace,monospace;color:var(--soft);white-space:nowrap}
+.pacing{justify-content:space-between;flex-wrap:wrap;margin-top:10px}.pacing span{font-size:12px;color:var(--soft)}.pacing button{font-size:12px;padding:4px 9px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.card{padding:12px}#mix{max-height:160px}.row{flex-wrap:wrap}#plot{height:150px}header select{font-size:14px}.controls{gap:6px}}
+</style></head><body><main>
+<header><div><h1>配方求解回放</h1><p>前端把需求转成约束。HiGHS 在这些约束内搜索配方，并计算还能改进多少。</p></div>
+<label><span class="small">切换求解目标　</span><select id="scene" aria-label="切换求解目标"></select></label></header>
+<div id="scope"></div>
+<div class="grid"><section class="card"><div class="row"><h2 id="chartTitle">搜索轨迹</h2><div class="legend"><span><i class="dot"></i>已找到</span><span id="boundKey"><i class="dot gold"></i><span id="boundLegend"></span></span></div></div>
+<div class="metrics"><div><div id="best" class="num"></div><div class="small" id="bestLabel"></div></div><div><div id="bound" class="num"></div><div class="small" id="boundLabel"></div></div></div>
+<canvas id="plot" role="img" aria-label="搜索记录阶梯图，时间从左至右，也可使用下方时间轴逐条阅读"></canvas>
+<div class="row"><div class="small" id="meta"></div><button id="focus" style="font-size:12px;padding:4px 8px" aria-pressed="false">放大配方改进</button></div></section>
+<section class="card"><div id="moment"></div><div class="narrative" id="narration" aria-live="polite"></div>
+<div id="mix"></div></section></div>
+<div class="controls"><button id="play">▶ 播放</button><button id="prev" aria-label="上一条记录">‹</button><input id="scrub" type="range" min="0" step="1" aria-label="求解记录时间轴"><button id="next" aria-label="下一条记录">›</button><output id="clock"></output></div>
+<div class="pacing"><span>按事件回放 · 横轴为实际耗时 · 点击图表可定位</span><div class="segment"><button id="first">首个配方</button><button id="last">最后一条</button></div></div>
+<details style="margin-top:12px;color:var(--soft);font-size:13px"><summary style="cursor:pointer">求解器怎么知道还可以改进多少？</summary>
+<p>以最大产量为例，先用库存总量和设备容量得到一个上限。搜索时，求解器可以暂时放宽整数限制，估算一组选择在最理想情况下能配多少。如果连这个上限都无法超过已找到的配方，就可以排除整组选择。其余选择继续细分，直到上下界相遇，或用完本轮时间。</p></details>
+</main><script type="application/json" id="payload">__REPLAY_DATA__</script>
+<script>
+"use strict";
+const scenes=JSON.parse(document.getElementById("payload").textContent);
+const el=id=>document.getElementById(id), fmt=n=>n==null?"—":n.toLocaleString("zh-CN",{maximumFractionDigits:4});
+const sec=ms=>(ms/1000).toFixed(ms>=10000?1:2)+" s";
+const text=(id,v)=>{el(id).textContent=v;};
+const nc=new Intl.NumberFormat("zh-CN",{maximumSignificantDigits:3});
+let scene,events,idx=0,timer=null,focus=false;
+function halt(){if(timer!==null)clearInterval(timer);timer=null;text("play","▶ 播放");}
+function go(n){idx=Math.min(events.length-1,Math.max(0,n));paint();}
+function switchScene(){halt();focus=false;scene=scenes[Number(el("scene").value)];events=scene.trace.events;idx=events.length-1;
+  text("scope",scene.scope);el("scrub").max=idx;paint();}
+function draw(){
+  const canvas=el("plot"),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
+  const dpr=window.devicePixelRatio||1;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
+  const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
+  const left=52,right=w-13,top=17,bottom=h-26;
+  const values=focus?events.filter(e=>e.mix.length).map(e=>e.best).filter(Number.isFinite):events.flatMap(e=>[e.best,e.bound]).filter(Number.isFinite);
+  const min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1,pad=Math.max((max-min)*0.12,0.5);
+  const lo=focus?min-pad:Math.min(0,min),hi=focus?max+pad:Math.max(lo+1,max),end=Math.max(events.at(-1).ms,0.01);
+  const X=t=>left+(right-left)*t/end,Y=v=>bottom-(bottom-top)*(v-lo)/(hi-lo);
+  ctx.font='11px "Segoe UI",sans-serif';ctx.lineWidth=1;ctx.textAlign="right";
+  for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3,y=Y(v);
+    ctx.strokeStyle="#355252";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.fillStyle="#b6cbbe";ctx.fillText(nc.format(v),left-6,y+4);}
+  ctx.textAlign="left";ctx.fillText("0 s",left,h-6);ctx.textAlign="right";ctx.fillText(sec(end),right,h-6);
+  const visible=events.slice(0,idx+1);
+  for(const [key,color] of [["bound","#ffd48c"],["best","#8be8b5"]]){
+    if(focus&&key==="bound")continue;
+    let prev=null;ctx.strokeStyle=color;ctx.lineWidth=2.3;ctx.setLineDash(key==="bound"?[5,4]:[]);ctx.beginPath();
+    for(const e of visible){if((focus&&!e.mix.length)||!Number.isFinite(e[key])){prev=null;continue;}
+      if(prev){ctx.lineTo(X(e.ms),Y(prev[key]));ctx.lineTo(X(e.ms),Y(e[key]));}
+      else ctx.moveTo(X(e.ms),Y(e[key]));prev=e;}
+    ctx.stroke();ctx.setLineDash([]);if(prev){ctx.fillStyle=color;ctx.beginPath();ctx.arc(X(prev.ms),Y(prev[key]),3.5,0,Math.PI*2);ctx.fill();}
+  }
+  ctx.lineWidth=1;ctx.setLineDash([2,4]);ctx.strokeStyle="#c0d9ca";ctx.beginPath();ctx.moveTo(X(events[idx].ms),top);ctx.lineTo(X(events[idx].ms),bottom);ctx.stroke();ctx.setLineDash([]);
+}
+function add(tag,parent,content){const item=document.createElement(tag);if(content!=null)item.textContent=content;parent.append(item);return item;}
+function showMix(e){
+  const box=el("mix");box.replaceChildren();
+  if(!e.mix.length){add("p",box,"此刻还没有可展示的正投料组合。").className="small";return;}
+  e.mix.forEach((lots,i)=>{const pairs=Object.entries(lots).sort((a,b)=>b[1]-a[1]);
+    const total=pairs.reduce((s,p)=>s+p[1],0);add("h3",box,(e.mix.length>1?"第 "+(i+1)+" 套":"当前配方")+" · "+fmt(total)+" kg · "+pairs.length+" 批");
+    for(const [name,kg] of pairs){const row=add("div",box);row.className="batch";add("span",row,name);
+      const track=add("div",row);track.className="track";const fill=add("div",track);fill.className="fill";fill.style.width=100*kg/pairs[0][1]+"%";add("span",row,fmt(kg)+" kg");}
+  });
+}
+function describe(e){
+  const max=scene.trace.direction==="max", unit=scene.trace.unit;
+  const diff=(e.best!=null&&e.bound!=null)?Math.max(0,max?e.bound-e.best:e.best-e.bound):null;
+  const margin=diff==null?"":("按当前界限，最多还有 "+fmt(diff)+" "+unit+" 的改进空间。");
+  if(e.kind==="start")return e.mix.length?"单套已有可行配方，多套联合搜索可以从这份产量起步。":max?"先用库存和设备容量给出产量上界，再逐项加入生产约束。":"从库存、质量区间和选材要求建立本次优化问题。";
+  if(e.kind==="model")return "模型已经建立。求解器将决定选哪些半成品，以及每批投多少。";
+  if(e.kind==="candidate")return "求解器找到新的候选配方。"+(scene.mode==="feasible_only"?"本单只检查可行性。":margin);
+  if(e.kind==="bound")return max?"求解器收紧了产量上界。"+margin:"求解器提高了目标下界。"+margin;
+  const s=scene.trace.status;
+  if(s==="STRICT_WITNESS_AT_GLOBAL_LOWER_BOUND")return "已复核的配方达到该目标的全库存数学下界。";
+  if((s==="OPTIMAL"||s==="OPTIMAL_EXACT")&&scene.mode==="feasible_only")return "已找到满足本单约束的配方。目标值为零，也可能存在其他可行组合。";
+  if(s==="OPTIMAL"||s==="OPTIMAL_EXACT")return max?"可行产量与上界一致。按当前库存和约束，这就是最大混配量。":"可行目标值与下界一致。在这套约束下，这个目标已取到最小值。";
+  if(s==="OPTIMAL_TOLERANCE")return "求解已达到设置的最优性容差。"+margin;
+  if(s.includes("INFEASIBLE"))return "本次严格模型已证无可行配方。";
+  if(s.includes("ERROR"))return "计算或复核发生异常，请查看完整求解报告。";
+  if(!e.mix.length)return "本次搜索结束，尚未确认正投料配方。";
+  return "本轮留下了可行配方，最优值仍待证明。"+margin;
+}
+function paint(){
+  const t=scene.trace,e=events[idx],max=t.direction==="max",boundName=max?"理论上界":"理论下界";
+  el("boundKey").hidden=focus;el("focus").disabled=!events.some(k=>k.mix.length);
+  el("focus").setAttribute("aria-pressed",String(focus));text("focus",focus?"查看完整界限":"放大配方改进");
+  text("chartTitle",focus?"可行配方的改进":max?"产量如何逼近上限":"目标值如何降低");text("best",fmt(e.best));text("bound",fmt(e.bound));
+  text("bestLabel",(max?"当前可配产量":"当前可行目标值")+" / "+t.unit);text("boundLabel",boundName+" / "+t.unit);text("boundLegend",boundName);
+  text("moment",({start:"开始计算",model:"建立整数模型",candidate:"发现可行配方",bound:"更新理论界限",finish:"本次求解结果"})[e.kind]+"　·　"+sec(e.ms));
+  text("narration",describe(e));showMix(e);el("scrub").value=idx;
+  const model=t.model,parts=[];
+  if(e.kind!=="start"&&model.constraints!=null)parts.push(fmt(model.constraints)+" 条约束",fmt(model.integer_variables)+" 个整数变量");
+  if(e.nodes!=null)parts.push("已处理 "+fmt(e.nodes)+" 个搜索节点");
+  text("meta",parts.join("　·　")||"等待本次模型记录");text("clock",(idx+1)+" / "+events.length);
+  el("prev").disabled=idx===0;el("next").disabled=idx===events.length-1;el("first").disabled=!events.some(x=>x.mix.length);draw();
+}
+scenes.forEach((s,i)=>{const o=add("option",el("scene"),s.label);o.value=i;});
+el("focus").onclick=()=>{focus=!focus;paint();};el("scene").onchange=switchScene;el("prev").onclick=()=>{halt();go(idx-1);};el("next").onclick=()=>{halt();go(idx+1);};
+el("scrub").oninput=e=>{halt();go(+e.target.value);};el("first").onclick=()=>{halt();go(events.findIndex(e=>e.mix.length));};
+el("last").onclick=()=>{halt();go(events.length-1);};
+el("plot").onclick=e=>{halt();const rect=e.currentTarget.getBoundingClientRect(),time=(e.clientX-rect.left-52)/Math.max(1,rect.width-65)*events.at(-1).ms;
+  go(events.reduce((best,x,j)=>Math.abs(x.ms-time)<Math.abs(events[best].ms-time)?j:best,0));};
+el("play").onclick=()=>{if(timer!==null){halt();return;}if(idx===events.length-1)go(0);text("play","Ⅱ 暂停");
+  timer=setInterval(()=>{go(idx+1);if(idx===events.length-1)halt();},Math.min(900,Math.max(220,10000/events.length)));};
+switchScene();new ResizeObserver(draw).observe(el("plot"));document.addEventListener("visibilitychange",()=>{if(document.hidden)halt();});
+</script></body></html>

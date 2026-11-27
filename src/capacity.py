@@ -13,6 +13,7 @@ from .milp_engine import (
     filter_and_precheck,
     validate_request_inputs,
 )
+from .search_trace import SearchTrace, lot_mix
 
 # Defaults for a fixed production order (including its free-text tonnage) do not describe capacity.
 FIXED_ORDER_FIELDS = {
@@ -284,16 +285,40 @@ def _scenario(pool, req, count, minimum, cap, deadline, fallback=None):
     plan = fallback or []
     kg = sum(run["total_kg"] for run in plan)
     upper = min(sum(b.stock_kg for b in pool), count * cap)
+    trace = SearchTrace(
+        "max",
+        "kg",
+        kg,
+        upper,
+        [r["lot_weights_kg"] for r in plan],
+        label="单配方" if count == 1 else f"最多 {count} 套合计",
+    )
+
+    def response(status, **extra):
+        return dict(
+            status=status,
+            feasible_kg=kg,
+            upper_bound_kg=upper,
+            recipes=plan,
+            search_trace=trace.finish(
+                status, kg, upper, [r["lot_weights_kg"] for r in plan]
+            ),
+            **extra,
+        )
+
     if kg == upper:
-        return {
-            "status": "OPTIMAL",
-            "feasible_kg": kg,
-            "upper_bound_kg": upper,
-            "recipes": plan,
-        }
+        return response("OPTIMAL")
     status = "TIMEOUT_UNKNOWN"
     try:
         model, runs, quality = _build(pool, req, count, minimum, cap, deadline)
+        model.trace = trace
+        model.composition = lambda vec: lot_mix(
+            (
+                [sum(round(vec[take]) for take, _ in bags) for bags in run]
+                for run in runs
+            ),
+            pool,
+        )
         result = model.solve(deadline=deadline)
         status = result.status
         if result.values is not None:
@@ -311,25 +336,14 @@ def _scenario(pool, req, count, minimum, cap, deadline, fallback=None):
     except TimeoutError:
         pass
     except ValueError as exc:
-        return {
-            "status": "SOLVER_ERROR",
-            "error": str(exc),
-            "feasible_kg": kg,
-            "upper_bound_kg": upper,
-            "recipes": plan,
-        }
+        return response("SOLVER_ERROR", error=str(exc))
     if status in {"SOLVER_ERROR", "UNBOUNDED_ERROR", "INFEASIBLE_PROVEN"}:
         status = "SOLVER_ERROR"  # the zero-run plan is always feasible
     elif kg == upper:
         status = "OPTIMAL"
     else:
         status = "FEASIBLE_LIMIT" if kg else "TIMEOUT_UNKNOWN"
-    return {
-        "status": status,
-        "feasible_kg": kg,
-        "upper_bound_kg": upper,
-        "recipes": plan,
-    }
+    return response(status)
 
 
 def capacity_report(pool, req, max_runs, min_run_kg, max_run_kg, budget):
