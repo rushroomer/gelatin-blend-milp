@@ -1,6 +1,8 @@
 """Local acceptance on the original 38-unit demo and the 120-unit historical reconstruction."""
 
+import argparse
 import json
+import random
 from collections import Counter
 from dataclasses import replace
 from io import BytesIO
@@ -55,6 +57,40 @@ def check(pool, req, report):
                 vis += it.used_kg * b.viscosity * kv
                 demo += it.used_kg * b.is_reconstructed_demo
             kg = sum(lots.values())
+            assert set(req.locked_batches) <= lots.keys()
+            for lot, weight in lots.items():
+                if weight < req.min_use_kg:
+                    assert req.allow_tail_full_clear and weight == sum(
+                        b.stock_kg for b in pool if b.batch_id == lot
+                    )
+            bounds = [
+                ("color", None, req.color_max),
+                ("moisture", None, req.moisture_max),
+                ("viscosity_drop", None, req.visc_drop_max),
+                ("ph", req.ph_min, req.ph_max),
+                ("conductivity", None, req.cond_max),
+                ("trans_450", req.trans_450_min, None),
+                ("trans_620", req.trans_620_min, None),
+                ("black_spots", None, req.black_max),
+                ("fibers", None, req.fiber_max),
+                ("effective_so2", None, req.so2_max),
+                ("effective_chromium", None, req.chromium_max),
+            ]
+            for metric, low, high in bounds:
+                avg = (
+                    sum(
+                        it.used_kg
+                        * getattr(original[it.batch_id, it.storage_unit_id], metric)
+                        for it in sol.items
+                    )
+                    / kg
+                )
+                assert low is None or avg >= low - 1e-7, (metric, avg, low)
+                assert high is None or avg <= high + 1e-7, (metric, avg, high)
+            blooms = [
+                original[it.batch_id, it.storage_unit_id].bloom for it in sol.items
+            ]
+            assert max(blooms) - min(blooms) <= req.bloom_spread_max + 1e-7
             assert (
                 req.target_weight_kg
                 <= kg
@@ -82,11 +118,72 @@ def check(pool, req, report):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--random-orders", type=int, default=0)
+    parser.add_argument(
+        "--cases",
+        type=int,
+        nargs="+",
+        help="Replay only these zero-based random order numbers",
+    )
+    parser.add_argument(
+        "--budget", type=float, default=5, help="Random-order solve budget in seconds"
+    )
+    args = parser.parse_args()
     root = Path(__file__).resolve().parent
     hist_req, hist_pool, _ = load_excel_input(
         next((root / "demo_data").glob("case2*.xlsx"))
     )
     sample = load_inventory_pool(root / "演示用半成品库存表.xlsx")
+    if args.random_orders:
+        rng = random.Random(350710)
+        for i in range(args.random_orders):
+            total = rng.choice([3000, 5000, 10000])
+            center = 232.97 + rng.randint(-100, 100) / 100
+            visc = 2.8974 + rng.randint(-80, 80) / 10000
+            db, dv = rng.choice([(0.2, 0.002), (1.0, 0.015), (4, 0.05)])
+            cap = rng.choice([0, 100, 350])
+            mode = rng.choice(["compact_batch", "uniform_weights", "min_sources"])
+            req = replace(
+                material_selection_order(),
+                target_weight_kg=total,
+                weight_overflow_kg=0,
+                min_batches=2,
+                max_batches=8,
+                max_split_bags=4,
+                max_weight_spread_kg=cap,
+                bloom_min=center - db,
+                bloom_target=center,
+                bloom_max=center + db,
+                visc_min=visc - dv,
+                visc_target=visc,
+                visc_max=visc + dv,
+                preferred_strategies=[mode],
+            )
+            if args.cases is not None and i not in args.cases:
+                continue
+            report = run_optimization_pipeline(
+                sample, req, max_solutions=2, solve_budget_seconds=args.budget
+            )
+            count = check(sample, req, report)
+            print(
+                json.dumps(
+                    {
+                        "case": i,
+                        "kg": total,
+                        "cap": cap,
+                        "mode": mode,
+                        "window": [db, dv],
+                        "status": report.pipeline_status,
+                        "checked": count,
+                        "weights": list(report.solutions[0].lot_weights_kg.values())
+                        if count
+                        else [],
+                    }
+                ),
+                flush=True,
+            )
+        raise SystemExit(0)
     for name, req, pool in [
         ("demo", material_selection_order(), sample),
         ("historical", hist_req, hist_pool),
