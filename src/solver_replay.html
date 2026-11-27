@@ -224,13 +224,19 @@ function paint(animate){
  const diff=prev&&Number.isFinite(e.best)&&Number.isFinite(prev.best)?e.best-prev.best:null;
  set("delta",diff===null?(e.mix.length?"本次回放的起始配方":"等待首个候选"):diff===0?"与上一步目标值持平":"较上一个展示步骤　"+sign(diff)+" "+u);
  if(!log&&idx>1){const gain=e.best-raw[frames[0]].best;el("delta").append("　·　累计 "+sign(gain)+" "+u);}
- set("bound",(max?"当时上界 ":"当时下界 ")+fmt(e.bound)+" "+u);set("elapsed","求解 "+(e.ms/1000).toFixed(2)+" s");
+ el("bound").hidden=!log;set("bound",log?(max?"当时上界 ":"当时下界 ")+fmt(e.bound)+" "+u:"");set("elapsed","求解 "+(e.ms/1000).toFixed(2)+" s");
  set("axis",log?"横轴为实际求解时间 · 绿线为可行值，虚线为理论界限":"横轴为所选配方步骤 · 绿线为实际目标值");
  showMix(e.mix,prev?.mix,animate);
  let note=prev?"增减量与上一个展示步骤相比，条形标记表示上一步用量。":"条形长度表示各批实际投料重量。";
  if(!log&&e.kind==="start"&&e.mix.length&&max)note="沿用已找到的单套配方，继续搜索共享库存下的合计产量。";
  if(log)note=({start:"开始计算，读取库存和生产约束。",model:"整数模型已建立。",candidate:"HiGHS 找到更好的可行候选。",bound:"求解器更新了目标的理论界限。",finish:conclusion(t)})[e.kind]||note;
- if(end&&!log)note=conclusion(t)+" 最终"+(max?"上界 ":"下界 ")+fmt(terminal.bound)+" "+u+"。"+(e.ms!==terminal.ms?" 完成复核于 "+(terminal.ms/1000).toFixed(2)+" s。":"");
+ if(end&&!log){
+   if(max && terminal.mix.length && !t.status.includes("ERROR")){
+     const qty=t.status==="OPTIMAL"?"最大可配量":"方案可配量";
+     note="共 "+terminal.mix.length+" 套配方，"+qty+" "+fmt(terminal.best)+" "+u+"。";
+   }else note=terminal.mix.length&&t.status==="FEASIBLE_TIME_LIMIT"?"本次找到的配方用量见上方配方单。":conclusion(t);
+ }
+
  set("note",note);set("countNote",log?"记录模型建立、候选改进、界限与最终状态":"本次共记录 "+recipes.length+" 个配方状态，当前展示 "+frames.length+" 个。");
  const mdl=t.model;set("model",mdl.constraints?fmt(mdl.constraints)+" 条约束 · "+fmt(mdl.integer_variables)+" 个整数变量":"");
  el("prev").disabled=idx===0;el("next").disabled=end;el("play").disabled=frames.length<2;el("scrub").value=idx;drawTransition(animate);

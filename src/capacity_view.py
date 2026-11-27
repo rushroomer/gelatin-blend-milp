@@ -84,19 +84,25 @@ def render_capacity(pool, request, apply_example):
         }
         for col, (key, title) in zip(st.columns(2), labels.items()):
             case = report[key]
-            proven = case["status"] == "OPTIMAL"
-            col.metric(
-                title + (" · 已证最大" if proven else " · 已找到"),
-                f"{case['feasible_kg']:,} kg",
-            )
-            if key == "multiple":
-                col.caption(f"本次方案使用 {len(case['recipes'])} 套配方")
-            if not proven:
-                col.caption(
-                    f"当前上界 {case['upper_bound_kg']:,} kg，本次尚未证明最大值。"
-                )
-            if case["status"] == "SOLVER_ERROR":
-                col.error(case.get("error", "求解器未完成校验"))
+            status = case["status"]
+            recipes = case["recipes"]
+            if status == "SOLVER_ERROR":
+                col.error("本次计算未完成，请重新计算。")
+            elif status == "TIMEOUT_UNKNOWN":
+                col.metric(title + " · 方案可配量", "待确定")
+                col.caption("本次计算尚未找到满足条件的配方。")
+            else:
+                label = "最大可配量" if status == "OPTIMAL" else "方案可配量"
+                col.metric(f"{title} · {label}", f"{case['feasible_kg']:,} kg")
+                if not recipes:
+                    col.caption("当前库存无法配出满足这些条件的产品。")
+                elif key == "multiple":
+                    weights = [run["total_kg"] for run in recipes]
+                    lo, hi = min(weights), max(weights)
+                    weight = f"{lo:,}" if lo == hi else f"{lo:,}–{hi:,}"
+                    col.caption(f"共 {len(recipes)} 套配方，每套投料 {weight} kg。")
+            if not recipes or status == "SOLVER_ERROR":
+                continue
             with col.expander(f"查看{title}的配方明细"):
                 for run in case["recipes"]:
                     st.write(
@@ -116,8 +122,6 @@ def render_capacity(pool, request, apply_example):
                         readings.append(f"粘度 {q['visc']:.4f} mPa·s")
                     if readings:
                         st.caption("预测 · " + "　｜　".join(readings))
-                if not case["recipes"]:
-                    st.write("当前没有正产量配方。")
         st.caption(
             "结果按模型预测的混配投料量计，不含生产损耗。每套配方的质量预测与库存用量均可在计算记录中复核。"
         )

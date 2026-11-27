@@ -100,28 +100,18 @@ def run_with_live_progress(calculate, *args):
                     continue
                 while not updates.empty():
                     update = updates.get_nowait()
-                label, direction, unit, kind, best, bound, nodes = update
+                label, direction, unit, kind, best, _, _ = update
                 stage = {
                     "start": "准备搜索",
                     "model": "模型已建立",
                     "candidate": "找到候选",
-                    "bound": "收紧界限",
+                    "bound": "正在比较配方",
                     "finish": "完成本轮复核",
                 }[kind]
                 fields = [label, stage]
                 if best is not None:
-                    fields.append(
-                        f"当前可行值 {best:,.4f}".rstrip("0").rstrip(".") + " " + unit
-                    )
-                if bound is not None:
-                    fields.append(
-                        ("上界 " if direction == "max" else "下界 ")
-                        + f"{bound:,.4f}".rstrip("0").rstrip(".")
-                        + " "
-                        + unit
-                    )
-                if nodes is not None:
-                    fields.append(f"已处理 {nodes:,} 个搜索节点")
+                    name = "当前可配量" if direction == "max" else "当前方案目标值"
+                    fields.append(f"{name} {best:,.4f}".rstrip("0").rstrip(".") + " " + unit)
                 panel.info("　·　".join(fields))
             return future.result()
     finally:

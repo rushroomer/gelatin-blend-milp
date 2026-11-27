@@ -68,7 +68,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - `single` 与 `multiple` 为同一初始库存的两种生产安排，分别最大化单套用量和多套合计用量。二者应并列比较。多套方案内每个库存单元、每袋的余量随生产顺序更新。
 - 后驱按每个场景的 `status` 表述结果。`OPTIMAL` 表示已核验配方达到数学上界；`FEASIBLE_LIMIT` 报告已找到重量 `feasible_kg` 和上界 `upper_bound_kg`；`TIMEOUT_UNKNOWN` 表示搜索尚未找到正产量，最大值仍待确定。只有最优上下界均为零才报告可配 0 kg。`SOLVER_ERROR` 应提示计算异常。
 - `recipes[]` 依次给出每套总重、按批号合计的投料量、批间重量差和启用的质量预测。其 `items[]` 给出库位、库存表行、补估和安全缺测字段，以及以原袋为索引的使用前重量、实投量和余量。后驱可据此复算质量与用料。产能报告均为预览，`can_issue_order=false`。
-- 顶层 `INVALID_INPUT` 和 `PRECHECK_BLOCKED` 表示输入或库存未通过检查。未知字段、错误类型、过期快照沿用现有工具错误格式。整个测算共享求解时限，页面显示的「已证最大」须逐场景读取。运行 `python tests_capacity.py` 可重放独立穷举对照。
+- 顶层 `INVALID_INPUT` 和 `PRECHECK_BLOCKED` 表示输入或库存未通过检查。未知字段、错误类型、过期快照沿用现有工具错误格式。整个测算共享求解时限，页面按场景显示「最大可配量」或「方案可配量」。理论上界保存在完整计算记录中。运行 `python tests_capacity.py` 可重放独立穷举对照。
 
 ## 读取求解回放
 
