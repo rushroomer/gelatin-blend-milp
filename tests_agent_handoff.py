@@ -93,7 +93,7 @@ class Handoff(unittest.TestCase):
         )
 
     def test_wire_validation(self):
-        self.assertEqual(len(tool_definitions()), 2)
+        self.assertEqual({t["name"] for t in tool_definitions()}, {"blend_select_v1", "blend_solve_v1", "blend_capacity_v1"})
         for bad in [
             {"unexpected": 1},
             {"target_weight_kg": True},
@@ -152,6 +152,19 @@ class Handoff(unittest.TestCase):
                 )
             ).run()
             page.button(key="jump_step_2").click().run()
+            # Start from a quality interval alone before entering a fixed-weight order.
+            page.button(key="add_bloom").click().run()
+            page.number_input(key="capacity_max").set_value(600).run()
+            page.button(key="capacity_solve").click().run()
+            self.assertFalse(page.exception, [e.message for e in page.exception])
+            cap_call, cap_report = page.session_state["capacity_result"]
+            self.assertNotIn("target_weight_kg", cap_call["arguments"]["conditions"])
+            self.assertEqual(cap_report["single"]["status"], "OPTIMAL")
+            self.assertEqual(cap_report["single"]["feasible_kg"], 600)
+            self.assertEqual(cap_report["multiple"]["feasible_kg"], 1000)
+            self.assertEqual(execute_tool(cap_call,page.session_state["pool"])["multiple"]["feasible_kg"],1000)
+            page.number_input(key="capacity_max").set_value(500).run()
+            self.assertFalse(any(json.loads(w.value).get("tool")=="blend_capacity_v1" for w in page.json))
             page.button(key="add_target_weight_kg").click().run()
             page.number_input(key="number_target_weight_kg").set_value(1000).run()
             page.button(key="review_conditions").click().run()

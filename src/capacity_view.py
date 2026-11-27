@@ -1,0 +1,121 @@
+"""Capacity planning in the order editor, using the same call as the AI client."""
+
+import json
+
+import streamlit as st
+
+from .agent_tools import execute_tool, make_capacity_call
+from .capacity import capacity_conditions
+from .data_loader import OPTIONAL_QUALITY, compute_inventory_snapshot_hash
+
+
+def render_capacity(pool, request, apply_example):
+    with st.container(border=True):
+        st.markdown("#### 这个质量区间最多能配多少？")
+        st.caption(
+            "每套配方都须满足上面启用的质量和选材条件。多套配方共用当前库存，按投料重量计算。无需填写定量订单的目标重量。"
+        )
+        st.button("套用窄区间产量示例", on_click=apply_example, key="capacity_example")
+        ranges = []
+        if "bloom" not in request.disabled_quality:
+            ranges.append(f"冻力 {request.bloom_min:g}–{request.bloom_max:g} g")
+        if "visc" not in request.disabled_quality:
+            ranges.append(f"粘度 {request.visc_min:g}–{request.visc_max:g} mPa·s")
+        if ranges:
+            st.write("本次成品区间 · " + "　｜　".join(ranges))
+        st.session_state.setdefault("capacity_runs", 3)
+        cols = st.columns(3)
+        runs = cols[0].number_input(
+            "最多生产几套配方", min_value=1, step=1, key="capacity_runs"
+        )
+        minimum = cols[1].number_input(
+            "每套最小投料（kg）", min_value=1, step=1, key="capacity_min"
+        )
+        maximum = cols[2].number_input(
+            "每套最大投料（kg）",
+            min_value=1,
+            value=None,
+            placeholder="无设备上限",
+            step=1,
+            key="capacity_max",
+        )
+        active = set(OPTIONAL_QUALITY) - set(request.disabled_quality)
+        if not active:
+            st.caption("要测算特定产品，可在上方启用冻力、粘度等指标并填写区间。")
+        if maximum is not None and minimum > maximum:
+            st.warning("每套最大投料须大于或等于最小投料。")
+            return
+        if request.parse_errors:
+            st.warning("；".join(request.parse_errors))
+            return
+        call = make_capacity_call(
+            capacity_conditions(request),
+            compute_inventory_snapshot_hash(pool),
+            runs,
+            minimum,
+            maximum,
+        )
+        if st.button("计算单配方和多配方最大产量", key="capacity_solve"):
+            with st.spinner("正在按当前库存联合求解，并逐套核对配方…"):
+                st.session_state["capacity_result"] = (call, execute_tool(call, pool))
+        saved = st.session_state.get("capacity_result")
+        if not saved or saved[0] != call:
+            return
+        report = saved[1]
+        if report.get("status") != "COMPLETED":
+            messages = report.get("errors") or [
+                report.get("error", {}).get("message", "库存或条件未通过检查")
+            ]
+            st.error("；".join(messages))
+            return
+        if report.get("reason_code"):
+            st.info("；".join(report.get("warnings", [])))
+        labels = {"single": "单配方", "multiple": f"最多 {runs} 套合计"}
+        for col, (key, title) in zip(st.columns(2), labels.items()):
+            case = report[key]
+            proven = case["status"] == "OPTIMAL"
+            col.metric(
+                title + (" · 已证最大" if proven else " · 已找到"),
+                f"{case['feasible_kg']:,} kg",
+            )
+            if not proven:
+                col.caption(
+                    f"当前上界 {case['upper_bound_kg']:,} kg，本次尚未证明最大值。"
+                )
+            if case["status"] == "SOLVER_ERROR":
+                col.error(case.get("error", "求解器未完成校验"))
+            with col.expander(f"查看{title}的配方明细"):
+                for run in case["recipes"]:
+                    st.write(
+                        f"第 {run['run']} 套 · {run['total_kg']:,} kg · 批间投料量差 {run['weight_spread_kg']:,} kg"
+                    )
+                    st.table(
+                        [
+                            {"批号": lot, "投料（kg）": kg}
+                            for lot, kg in run["lot_weights_kg"].items()
+                        ]
+                    )
+                    q = run["predicted_quality"]
+                    readings = []
+                    if "bloom" in q:
+                        readings.append(f"冻力 {q['bloom']:.3f} g")
+                    if "visc" in q:
+                        readings.append(f"粘度 {q['visc']:.4f} mPa·s")
+                    if readings:
+                        st.caption("预测 · " + "　｜　".join(readings))
+                if not case["recipes"]:
+                    st.write("当前没有正产量配方。")
+        st.caption(
+            "结果按模型预测的混配投料量计，不含生产损耗。每套配方的质量预测与库存用量均可在计算记录中复核。"
+        )
+        with st.expander("查看 AI 调用及完整计算记录"):
+            st.json(call)
+            st.json(report)
+            for name, obj in (("调用", call), ("结果", report)):
+                st.download_button(
+                    "下载" + name + " JSON",
+                    json.dumps(obj, ensure_ascii=False, indent=2),
+                    file_name=f"区间产量_{name}.json",
+                    mime="application/json",
+                    key="cap_dl_" + name,
+                )

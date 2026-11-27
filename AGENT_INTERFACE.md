@@ -1,6 +1,6 @@
 # 配料工具调用约定 v1
 
-前驱使用 blend_solve_v1。后驱使用 blend_select_v1。网页与调用方共享 src/agent_tools.py 及求解器响应模型。此项目提供本地 Python 和 JSON 文件适配器。服务端需要把有权限的库存和当次报告传给适配器；下面示例中的文件路径由运行工具的应用控制。
+前驱将定量订单交给 blend_solve_v1，将按区间询问最大产量的请求交给 blend_capacity_v1。后驱使用 blend_select_v1。网页与调用方共享 src/agent_tools.py 及求解器响应模型。此项目提供本地 Python 和 JSON 文件适配器。服务端需要把有权限的库存和当次报告传给适配器；下面示例中的文件路径由运行工具的应用控制。
 
 ## 运行一笔合成订单
 
@@ -28,7 +28,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 }
 ```
 
-运行 `python blend_tool.py definitions` 获取两项工具的名称、说明及 JSON Schema。工具编排器可将每项的 inputSchema 作为函数参数 schema。完整字段直接从 BlendRequest 生成，业务组合校验仍由模型执行。重量为整数 kg，冻力为 g，粘度为 mPa·s，demo_share_max 为 0–100 的百分数。max_weight_spread_kg 作用于按批号汇总后的实际用量。min_sources 数皮种，compact_batch 数批号，uniform_weights 最小化最大与最小批次实投量的差。
+运行 `python blend_tool.py definitions` 获取三项工具的名称、说明及 JSON Schema。工具编排器可将每项的 inputSchema 作为函数参数 schema。完整字段直接从 BlendRequest 生成，业务组合校验仍由模型执行。重量为整数 kg，冻力为 g，粘度为 mPa·s，demo_share_max 为 0–100 的百分数。max_weight_spread_kg 作用于按批号汇总后的实际用量。min_sources 数皮种，compact_batch 数批号，uniform_weights 最小化最大与最小批次实投量的差。
 
 ## 响应和失败处理
 
@@ -38,3 +38,34 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - 格式错误或快照过期返回 `{"error":{"code":"…","message":"…"}}`。错误码包括 INVALID_CALL、STALE_INVENTORY、NO_STRICT_REPORT、SELECTION_MISMATCH。文件适配器在上述错误时退出码为 2，并保存错误响应。Excel 文件打不开等 I/O 错误应由编排层捕获。
 - 后驱调用必须提供 request_id、inventory_snapshot_hash 和 solution_id。运行端应取出同一次执行保存的可信完整报告，同时重新读取当前库存。选中后返回 schema_version、请求及快照 ID 和 solution。按 items[].storage_unit_id 与 used_kg 领用，按 lot_weights_kg 核对各批合计。选择操作只读。
 - 服务层应自行分配 run_id 并保存完整响应。相同 request_id 可对应不同时间的限时搜索，不能据此推断候选列表相同。默认 20 秒为求解预算；原生求解器退出、工作簿导出和页面渲染会影响实际等待时间。
+
+## 用户问「现有库存最多能配多少」
+
+前驱确认产品规格、冻力与粘度等区间、每套的选材条件和最多允许生产的套数。用户有设备限制时再填写单套投料上下限。在网页「填写配料要求」里可以直接测算并下载相同的 JSON。CLI 沿用上面的 `blend_tool.py call`，无需订单目标重量。
+
+```json
+{
+  "name": "blend_capacity_v1",
+  "arguments": {
+    "inventory_snapshot_hash": "<使用 snapshot 子命令取得>",
+    "conditions": {
+      "spec": "220BL",
+      "bloom_min": 232.8, "bloom_target": 233, "bloom_max": 233.2,
+      "visc_min": 2.785, "visc_target": 2.8, "visc_max": 2.815,
+      "min_batches": 2, "max_batches": 4, "min_use_kg": 300,
+      "max_weight_spread_kg": 100, "demo_share_max": 0, "max_split_bags": 4
+    },
+    "max_runs": 2,
+    "min_run_kg": 1,
+    "max_run_kg": null,
+    "solve_budget_seconds": 20
+  }
+}
+```
+
+- `conditions` 采用同一套规格默认值、准入和选材字段。响应回显实际条件。已启用的质量区间、用料批数、批间重量差和必用批号分别约束每一套配方。只对用量大于零的批号计算重量差。每套可以选择不同的半成品组合。
+- `max_runs` 为正整数，表示同一目标规格最多可做几套。`min_run_kg` 默认为 1，`max_run_kg` 默认为空，表示按库存求上限。计算量为整数 kg；`basis=BLENDED_INPUT_MASS` 表示混配投入，不含后续工序损耗或售价。
+- `single` 与 `multiple` 为同一初始库存的两种生产安排，分别最大化单套用量和多套合计用量。二者应并列比较。多套方案内每个库存单元、每袋的余量随生产顺序更新。
+- 后驱按每个场景的 `status` 表述结果。`OPTIMAL` 表示已核验配方达到数学上界；`FEASIBLE_LIMIT` 报告已找到重量 `feasible_kg` 和上界 `upper_bound_kg`；`TIMEOUT_UNKNOWN` 表示搜索尚未找到正产量，最大值仍待确定。只有最优上下界均为零才报告可配 0 kg。`SOLVER_ERROR` 应提示计算异常。
+- `recipes[]` 依次给出每套总重、按批号合计的投料量、批间重量差和启用的质量预测。其 `items[]` 给出库位、库存表行、补估和安全缺测字段，以及以原袋为索引的使用前重量、实投量和余量。后驱可据此复算质量与用料。产能报告均为预览，`can_issue_order=false`。
+- 顶层 `INVALID_INPUT` 和 `PRECHECK_BLOCKED` 表示输入或库存未通过检查。未知字段、错误类型、过期快照沿用现有工具错误格式。整个测算共享求解时限，页面显示的「已证最大」须逐场景读取。运行 `python tests_capacity.py` 可重放独立穷举对照。

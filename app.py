@@ -36,10 +36,11 @@ from src.data_loader import (
     load_inventory_pool,
 )
 from src.agent_tools import SELECT, make_solve_call, solve_call
+from src.capacity_view import render_capacity
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
 from src.recipe_charts import quality_map
-from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order
+from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order, narrow_capacity_order
 from src.milp_engine import STRATEGY_PROFILES, OptimizationReport, RecipeSolution
 
 
@@ -342,6 +343,13 @@ def _apply_request_settings(req: BlendRequest) -> None:
     st.session_state["manual_lock_text"] = ""
 
 
+def _apply_capacity_example():
+    _apply_request_settings(narrow_capacity_order())
+    state = st.session_state
+    state["enabled_options"] = [k for k in state["enabled_options"] if k not in {"target_weight_kg","weight_overflow_kg","feasible_only"}]
+    state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[], capacity_runs=2, capacity_min=1, capacity_max=None)
+
+
 def _show_relaxations(report):
     if not report.relax_suggestions:
         return
@@ -625,7 +633,7 @@ def _render_options(pool):
                 st.caption(STRATEGY_PROFILES[key][1])
 
 
-def _build_current_request(pool: List[BatchItem]) -> BlendRequest:
+def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> BlendRequest:
     manual_raw = str(st.session_state.get("manual_lock_text", "") or "").strip()
     manual_ids = [
         tok.strip()
@@ -648,7 +656,7 @@ def _build_current_request(pool: List[BatchItem]) -> BlendRequest:
             "spec": spec,
             "preferred_strategy": str(st.session_state.get("cfg_preferred_strategy", "balanced")),
             "preferred_strategies": list(st.session_state.get("cfg_preferred_strategies", [])),
-            "target_weight_kg": int(st.session_state.get("cfg_target_weight_kg", 10000)),
+            "target_weight_kg": 1 if capacity else int(st.session_state.get("cfg_target_weight_kg", 10000)),
             "weight_overflow_kg": int(st.session_state.get("cfg_weight_overflow_kg", 50)),
             "mesh_size": str(st.session_state.get("cfg_mesh_size", "8目")),
             "bag_type": str(st.session_state.get("cfg_bag_type", "常规外袋")),
@@ -839,6 +847,7 @@ elif cur_step == 2:
                     _apply_request_settings(example)
                     st.rerun()
         _render_options(pool)
+        render_capacity(pool, _build_current_request(pool, capacity=True), _apply_capacity_example)
 
     if requested_step == 4 and not current_result:
         _go_to_step(3)

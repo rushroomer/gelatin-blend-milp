@@ -1,8 +1,9 @@
 """Versioned JSON calls shared by the UI and the orchestration layer."""
 
-from dataclasses import fields
 import math
+from dataclasses import fields
 
+from .capacity import FIXED_ORDER_FIELDS, capacity_report
 from .data_loader import (
     ALLOWED_REQUEST_FIELDS,
     BlendRequest,
@@ -17,6 +18,7 @@ from .milp_engine import (
 
 SOLVE = "blend_solve_v1"
 SELECT = "blend_select_v1"
+CAPACITY = "blend_capacity_v1"
 
 
 class ToolCallError(ValueError):
@@ -66,6 +68,74 @@ def _match_snapshot(pool, args):
         )
 
 
+def _validate_fields(order):
+    if not set(order) <= ALLOWED_REQUEST_FIELDS:
+        raise ToolCallError("INVALID_CALL", "订单包含未知字段")
+    for key, value in order.items():
+        spec = ORDER_PROPERTIES[key]
+        if value is None and key == "max_weight_spread_kg":
+            continue
+        kind = "integer" if key == "max_weight_spread_kg" else spec["type"]
+        if type(value) not in JSON_TYPES[kind]:
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 类型错误")
+        if kind == "array" and not all(isinstance(v, str) and v.strip() for v in value):
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要非空字符串数组")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要有限数")
+
+
+def make_capacity_call(
+    conditions, snapshot, max_runs=3, min_run_kg=1, max_run_kg=None, budget=20
+):
+    return {
+        "name": CAPACITY,
+        "arguments": {
+            "conditions": conditions,
+            "inventory_snapshot_hash": snapshot,
+            "max_runs": max_runs,
+            "min_run_kg": min_run_kg,
+            "max_run_kg": max_run_kg,
+            "solve_budget_seconds": budget,
+        },
+    }
+
+
+def capacity_call(pool, call):
+    args = _arguments(
+        call,
+        CAPACITY,
+        {"inventory_snapshot_hash", "conditions", "max_runs"},
+        ("min_run_kg", "max_run_kg", "solve_budget_seconds"),
+    )
+    _match_snapshot(pool, args)
+    conditions = args["conditions"]
+    if not isinstance(conditions, dict) or set(conditions) & FIXED_ORDER_FIELDS:
+        raise ToolCallError(
+            "INVALID_CALL",
+            "产量条件应填写质量与选材约束，单配方重量请用 min_run_kg / max_run_kg",
+        )
+    _validate_fields(conditions)
+    runs, minimum, maximum = (
+        args["max_runs"],
+        args.get("min_run_kg", 1),
+        args.get("max_run_kg"),
+    )
+    if type(runs) is not int or runs < 1 or type(minimum) is not int or minimum < 1:
+        raise ToolCallError("INVALID_CALL", "配方数量和单配方最小投料量必须为正整数")
+    if maximum is not None and (type(maximum) is not int or maximum < minimum):
+        raise ToolCallError(
+            "INVALID_CALL", "单配方最大投料量须为不小于最小投料量的整数"
+        )
+    budget = args.get("solve_budget_seconds", DEFAULT_SOLVE_BUDGET_SECONDS)
+    if (
+        type(budget) not in (int, float)
+        or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
+    ):
+        raise ToolCallError("INVALID_CALL", "求解时限必须在 0–20 秒内")
+    req = apply_spec_defaults(dict(conditions, preferred_strategy="feasible_only"))
+    return capacity_report(pool, req, runs, minimum, maximum, budget)
+
+
 def solve_call(pool, call):
     args = _arguments(
         call,
@@ -83,19 +153,7 @@ def solve_call(pool, call):
         raise ToolCallError(
             "INVALID_CALL", "订单需要明确的整数目标重量 target_weight_kg"
         )
-    if not set(order) <= ALLOWED_REQUEST_FIELDS:
-        raise ToolCallError("INVALID_CALL", "订单包含未知字段")
-    for key, value in order.items():
-        spec = ORDER_PROPERTIES[key]
-        if value is None and key == "max_weight_spread_kg":
-            continue
-        kind = "integer" if key == "max_weight_spread_kg" else spec["type"]
-        if type(value) not in JSON_TYPES[kind]:
-            raise ToolCallError("INVALID_CALL", f"字段 {key} 类型错误")
-        if kind == "array" and not all(isinstance(v, str) and v.strip() for v in value):
-            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要非空字符串数组")
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要有限数")
+    _validate_fields(order)
     limit = args.get("max_solutions", 10)
     budget = args.get("solve_budget_seconds", DEFAULT_SOLVE_BUDGET_SECONDS)
     if type(limit) is not int or not 1 <= limit <= 10:
@@ -118,6 +176,8 @@ def execute_tool(call, pool, *, report=None):
     try:
         if isinstance(call, dict) and call.get("name") == SOLVE:
             return solve_call(pool, call).to_agent_dict()
+        if isinstance(call, dict) and call.get("name") == CAPACITY:
+            return capacity_call(pool, call)
         args = _arguments(
             call, SELECT, {"request_id", "inventory_snapshot_hash", "solution_id"}
         )
@@ -223,6 +283,27 @@ def tool_definitions():
                 "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
             },
             ["inventory_snapshot_hash", "order"],
+        ),
+        description(
+            CAPACITY,
+            "给定成品区间和库存，计算单配方及多配方合计最大混配重量（kg）",
+            {
+                "inventory_snapshot_hash": ident,
+                "conditions": {
+                    "type": "object",
+                    "properties": {
+                        k: v
+                        for k, v in ORDER_PROPERTIES.items()
+                        if k not in FIXED_ORDER_FIELDS
+                    },
+                    "additionalProperties": False,
+                },
+                "max_runs": {"type": "integer", "minimum": 1},
+                "min_run_kg": {"type": "integer", "minimum": 1},
+                "max_run_kg": {"type": ["integer", "null"], "minimum": 1},
+                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
+            },
+            ["inventory_snapshot_hash", "conditions", "max_runs"],
         ),
         description(
             SELECT,

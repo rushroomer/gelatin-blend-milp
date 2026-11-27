@@ -14,6 +14,15 @@ def material_selection_order() -> BlendRequest:
         "preferred_strategies": ["min_sources", "compact_batch", "uniform_weights"],
     })
 
+def narrow_capacity_order() -> BlendRequest:
+    return apply_spec_defaults({
+        **material_selection_order().canonical_business_dict(),
+        "bloom_min": 232.8, "bloom_target": 233.0, "bloom_max": 233.2,
+        "visc_min": 2.785, "visc_target": 2.8, "visc_max": 2.815,
+        "preferred_strategy": "feasible_only", "preferred_strategies": [],
+    })
+
+
 DEMO_BATCH = "26086130A1"
 DEMO_EXAMPLES = (
     ("unique", "唯一解", 768, 0, "精确投 768 kg，只能取 768 kg 那袋。"),
