@@ -25,12 +25,20 @@ def replay_scenes(report):
             return []
         scope = _scope(report["conditions"])
         scenarios = [("single", "单配方最大产量")]
-        if report["max_runs"] > 1:
+        if report["max_runs"] is None:
+            scenarios.append(("multiple", "不限套数合计产量"))
+        elif report["max_runs"] > 1:
             scenarios.append(("multiple", f"最多 {report['max_runs']} 套合计产量"))
         return [
             {
                 "label": label,
-                "scope": scope,
+                "scope": scope
+                + (
+                    f"　·　每套最多 {report['max_run_kg']:,} kg"
+                    if report.get("max_run_kg")
+                    else ""
+                ),
+                "unlimited": key == "multiple" and report["max_runs"] is None,
                 "mode": "capacity",
                 "trace": report[key]["search_trace"],
             }

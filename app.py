@@ -349,7 +349,7 @@ def _apply_capacity_example():
     _apply_request_settings(narrow_capacity_order())
     state = st.session_state
     state["enabled_options"] = [k for k in state["enabled_options"] if k not in {"target_weight_kg","weight_overflow_kg","feasible_only"}]
-    state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[], capacity_runs=2, capacity_min=1, capacity_max=None)
+    state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[], capacity_runs=None, capacity_min=1, capacity_max=1000)
 
 
 def _show_relaxations(report):

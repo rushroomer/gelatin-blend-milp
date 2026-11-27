@@ -16,7 +16,7 @@ def render_capacity(pool, request, apply_example):
         st.caption(
             "每套配方都须满足上面启用的质量和选材条件。多套配方共用当前库存，按投料重量计算。无需填写定量订单的目标重量。"
         )
-        st.button("套用窄区间产量示例", on_click=apply_example, key="capacity_example")
+        st.button("套用窄区间产量示例 · 每套最多 1,000 kg", on_click=apply_example, key="capacity_example")
         ranges = []
         if "bloom" not in request.disabled_quality:
             ranges.append(f"冻力 {request.bloom_min:g}–{request.bloom_max:g} g")
@@ -24,10 +24,14 @@ def render_capacity(pool, request, apply_example):
             ranges.append(f"粘度 {request.visc_min:g}–{request.visc_max:g} mPa·s")
         if ranges:
             st.write("本次成品区间 · " + "　｜　".join(ranges))
-        st.session_state.setdefault("capacity_runs", 3)
         cols = st.columns(3)
         runs = cols[0].number_input(
-            "最多生产几套配方", min_value=1, step=1, key="capacity_runs"
+            "最多生产几套配方",
+            min_value=1,
+            value=None,
+            step=1,
+            placeholder="不限套数",
+            key="capacity_runs",
         )
         minimum = cols[1].number_input(
             "每套最小投料（kg）", min_value=1, step=1, key="capacity_min"
@@ -74,7 +78,10 @@ def render_capacity(pool, request, apply_example):
             return
         if report.get("reason_code"):
             st.info("；".join(report.get("warnings", [])))
-        labels = {"single": "单配方", "multiple": f"最多 {runs} 套合计"}
+        labels = {
+            "single": "单配方",
+            "multiple": "不限套数合计" if runs is None else f"最多 {runs} 套合计",
+        }
         for col, (key, title) in zip(st.columns(2), labels.items()):
             case = report[key]
             proven = case["status"] == "OPTIMAL"
@@ -82,6 +89,8 @@ def render_capacity(pool, request, apply_example):
                 title + (" · 已证最大" if proven else " · 已找到"),
                 f"{case['feasible_kg']:,} kg",
             )
+            if key == "multiple":
+                col.caption(f"本次方案使用 {len(case['recipes'])} 套配方")
             if not proven:
                 col.caption(
                     f"当前上界 {case['upper_bound_kg']:,} kg，本次尚未证明最大值。"

@@ -158,6 +158,7 @@ class Handoff(unittest.TestCase):
             page.button(key="capacity_solve").click().run()
             self.assertFalse(page.exception, [e.message for e in page.exception])
             cap_call, cap_report = page.session_state["capacity_result"]
+            self.assertIsNone(cap_call["arguments"]["max_runs"])
             self.assertNotIn("target_weight_kg", cap_call["arguments"]["conditions"])
             self.assertTrue(any("求解记录时间轴" in w.proto.srcdoc for w in page.get("iframe")))
             self.assertEqual(cap_report["single"]["status"], "OPTIMAL")

@@ -85,7 +85,7 @@ def _validate_fields(order):
 
 
 def make_capacity_call(
-    conditions, snapshot, max_runs=3, min_run_kg=1, max_run_kg=None, budget=20
+    conditions, snapshot, max_runs=None, min_run_kg=1, max_run_kg=None, budget=20
 ):
     return {
         "name": CAPACITY,
@@ -104,8 +104,8 @@ def capacity_call(pool, call):
     args = _arguments(
         call,
         CAPACITY,
-        {"inventory_snapshot_hash", "conditions", "max_runs"},
-        ("min_run_kg", "max_run_kg", "solve_budget_seconds"),
+        {"inventory_snapshot_hash", "conditions"},
+        ("max_runs", "min_run_kg", "max_run_kg", "solve_budget_seconds"),
     )
     _match_snapshot(pool, args)
     conditions = args["conditions"]
@@ -116,12 +116,18 @@ def capacity_call(pool, call):
         )
     _validate_fields(conditions)
     runs, minimum, maximum = (
-        args["max_runs"],
+        args.get("max_runs"),
         args.get("min_run_kg", 1),
         args.get("max_run_kg"),
     )
-    if type(runs) is not int or runs < 1 or type(minimum) is not int or minimum < 1:
-        raise ToolCallError("INVALID_CALL", "配方数量和单配方最小投料量必须为正整数")
+    if (
+        (runs is not None and (type(runs) is not int or runs < 1))
+        or type(minimum) is not int
+        or minimum < 1
+    ):
+        raise ToolCallError(
+            "INVALID_CALL", "配方数量可为空或正整数，单配方最小投料量须为正整数"
+        )
     if maximum is not None and (type(maximum) is not int or maximum < minimum):
         raise ToolCallError(
             "INVALID_CALL", "单配方最大投料量须为不小于最小投料量的整数"
@@ -298,12 +304,12 @@ def tool_definitions():
                     },
                     "additionalProperties": False,
                 },
-                "max_runs": {"type": "integer", "minimum": 1},
+                "max_runs": {"type": ["integer", "null"], "minimum": 1},
                 "min_run_kg": {"type": "integer", "minimum": 1},
                 "max_run_kg": {"type": ["integer", "null"], "minimum": 1},
                 "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
             },
-            ["inventory_snapshot_hash", "conditions", "max_runs"],
+            ["inventory_snapshot_hash", "conditions"],
         ),
         description(
             SELECT,

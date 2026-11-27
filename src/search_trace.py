@@ -24,8 +24,16 @@ class SearchTrace:
     """One independent optimisation, in display units and with its own clock."""
 
     def __init__(
-        self, direction="min", unit="分", best=None, bound=None, mix=None, label=""
+        self,
+        direction="min",
+        unit="分",
+        best=None,
+        bound=None,
+        mix=None,
+        label="",
+        on_improvement=None,
     ):
+        self.on_improvement = on_improvement
         self.observer = live_observer.get()
         self.label = label
         self.direction = direction
@@ -58,6 +66,8 @@ class SearchTrace:
             }
         )
 
+        if kind == "candidate" and self.on_improvement is not None:
+            self.on_improvement(self.best, self.mix)
         if self.observer:
             self.observer(
                 (

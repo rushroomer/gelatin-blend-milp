@@ -28,6 +28,16 @@ select{max-width:100%}button:disabled{opacity:.42;cursor:default}button:focus-vi
 #clock{font-variant-numeric:tabular-nums}.aside{font-size:12px;color:var(--soft);margin-top:8px}.empty{font-size:14px;color:var(--soft);padding:16px 0}
 @media(max-width:780px){.stage{grid-template-columns:1fr}.plotArea canvas{height:110px}.hero{font-size:44px}.trajectory{min-height:0}.head{margin-bottom:8px}#recipes{max-height:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,187px),1fr))}}
 @media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+
+#recipeView{position:relative}#recipes{grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;min-height:324px;max-height:410px;overflow:auto;scrollbar-gutter:stable}
+#recipes.solo{grid-template-columns:1fr}.pageGhost{position:absolute;inset:0;pointer-events:none;z-index:1;background:#fff;overflow:hidden;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.head{flex-wrap:wrap}.pageNav{display:flex;align-items:center;gap:6px}.pageNav button{padding:2px 9px}.pageNav small{font-size:12px;color:var(--soft)}
+.batch{max-height:66px;overflow:hidden;opacity:1;transition:opacity .48s ease,max-height .66s ease,margin .66s ease,transform .58s ease}
+.batch.leaving{opacity:0;max-height:0;margin-top:0;transform:translateY(-4px)}
+.bar i{transition:width .85s cubic-bezier(.22,.61,.36,1)}.bar b{transition:left .7s ease,opacity .4s ease}
+.exits:empty{display:none}#note{min-height:41px}.recipe{min-width:0}
+@media(max-width:520px){#recipes,.pageGhost{grid-template-columns:1fr}#recipes{min-height:250px;max-height:430px}.head h2{font-size:17px}}
+@media(prefers-reduced-motion:reduce){.batch,.bar i,.bar b{transition:none}}
 </style></head><body><main>
 <header><div><h1>配方演进</h1><p>跟随 HiGHS 的真实候选，查看每次改进对应的投料变化。</p></div><label>求解目标　<select id="scene" aria-label="切换求解目标"></select></label></header>
 <div id="scope"></div>
@@ -35,7 +45,7 @@ select{max-width:100%}button:disabled{opacity:.42;cursor:default}button:focus-vi
 <div class="hero"><span id="best">—</span> <small id="unit"></small></div><div id="delta"></div>
 <div class="plotArea"><canvas id="plot" aria-label="候选目标值阶梯图，点击可定位" role="img"></canvas><div id="axis"></div></div>
 <div class="foot"><span id="bound"></span><span id="elapsed"></span></div></section>
-<section class="board"><div class="head"><h2>当前配方单</h2><span class="muted">投料单位 kg</span></div><div id="recipes"></div><p id="note" class="frameNote"></p></section></div>
+<section class="board"><div class="head"><h2>当前配方单</h2><div class="pageNav"><small id="pairLabel"></small><button id="pairBack" aria-label="前两套配方">‹</button><button id="pairNext" aria-label="后两套配方">›</button></div></div><div id="recipeView"><div id="recipes"></div></div><p id="note" class="frameNote"></p></section></div>
 <div class="nav"><div class="line"><div class="transport"><button id="play">▶ 播放</button><button id="prev" aria-label="上一步">‹</button><button id="next" aria-label="下一步">›</button><strong id="clock"></strong></div>
 <div class="tools"><select id="mode" aria-label="回放内容"></select><select id="speed" aria-label="播放速度"><option value="3200">慢放 · 3.2 秒/步</option><option value="2200">标准 · 2.2 秒/步</option><option value="1050">快放 · 1 秒/步</option></select></div></div>
 <input type="range" id="scrub" min="0" step="1" aria-label="求解记录时间轴"><div class="line muted"><span id="countNote"></span><span id="model"></span></div></div>
@@ -50,7 +60,7 @@ const sign=n=>(n>0?"+":n<0?"−":"")+fmt(Math.abs(n));
 const sum=lots=>Object.values(lots||{}).reduce((s,n)=>s+n,0);
 const add=(parent,tag,cls="",value="")=>{const n=document.createElement(tag);n.className=cls;n.textContent=value;parent.append(n);return n;};
 const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
-let scene,raw,recipes,frames,idx=0,timer=null,cap=1,pair=false,displayed=new Map();
+let scene,raw,recipes,frames,idx=0,timer=null,cap=1,pageIndex=0,previousPage=-1,totalRuns=0,cards=new Map();
 function candidateIndices(events,direction){
  const list=[];let last=null;
  events.forEach((e,i)=>{if(!e.mix.length||!Number.isFinite(e.best))return;
@@ -66,23 +76,50 @@ function highlights(indices,events,limit=16){
    const top=indices.length-(limit-k);
    while(j<top&&Math.abs(pos[j+1]-target)<Math.abs(pos[j]-target))j++;
    out.push(indices[j]);last=j;}
- return [...out,indices.at(-1)];
+ out.push(indices.at(-1));
+ // Show a real adjustment within an existing set of runs alongside additions of new runs.
+ if(events[indices.at(-1)].mix.length>events[indices[0]].mix.length){
+   const refinements=indices.map((i,j)=>j && events[i].mix.length===events[indices[j-1]].mix.length?j:0)
+     .filter(Boolean).sort((a,b)=>Math.abs(events[indices[b]].best-events[indices[b-1]].best)-Math.abs(events[indices[a]].best-events[indices[a-1]].best));
+   const pinned=new Set([indices[0],indices.at(-1)]);
+   for(const j of refinements.slice(0,2)){pinned.add(indices[j-1]);pinned.add(indices[j]);}
+   const merged=[...new Set([...out,...pinned])].sort((a,b)=>a-b);
+   while(merged.length>limit){
+     let drop=-1,loss=Infinity;
+     for(let j=1;j<merged.length-1;j++)if(!pinned.has(merged[j])){
+       const span=pos[indices.indexOf(merged[j+1])]-pos[indices.indexOf(merged[j-1])];
+       if(span<loss){drop=j;loss=span;}
+     }
+     merged.splice(drop,1);
+   }
+   return merged;
+ }
+ return out;
 }
 function halt(){if(timer!==null)clearInterval(timer);timer=null;set("play","▶ 播放");}
 function play(){halt();if(frames.length<2)return;if(idx===frames.length-1)jump(0,false);
  set("play","Ⅱ 暂停");timer=setInterval(()=>{jump(idx+1,true);if(idx===frames.length-1)halt();},Number(el("speed").value));}
 function selectMode(){halt();const m=el("mode").value;frames=m==="log"?raw.map((_,i)=>i):m==="all"?recipes.slice():highlights(recipes,raw);
  if(!frames.length)frames=raw.map((_,i)=>i);
- displayed.clear();el("recipes").replaceChildren();idx=0;el("scrub").max=frames.length-1;paint(false);}
+ cards.clear();el("recipes").replaceChildren();previousPage=-1;pageIndex=0;idx=0;el("scrub").max=frames.length-1;paint(false);}
 function selectScene(){halt();scene=scenes[+el("scene").value];raw=scene.trace.events;recipes=candidateIndices(raw,scene.trace.direction);
- pair=raw.some(e=>e.mix.length===2)&&raw.every(e=>e.mix.length<=2);
+ totalRuns=raw.reduce((n,e)=>Math.max(n,e.mix.length),0);
  cap=1;for(const e of raw)for(const lots of e.mix)for(const kg of Object.values(lots))cap=Math.max(cap,kg);
  set("scope",scene.scope);const opts=el("mode");opts.replaceChildren();
  if(recipes.length){add(opts,"option","","配方精选 · "+Math.min(16,recipes.length)+" 步").value="featured";
  if(recipes.length>16)add(opts,"option","","全部配方 · "+recipes.length+" 步").value="all";}
  add(opts,"option","","完整求解记录 · "+raw.length+" 条").value="log";selectMode();}
-function jump(n,animate){const dest=Math.min(frames.length-1,Math.max(0,n));const forward=dest===idx+1;idx=dest;paint(animate&&forward);}
-function plot(){
+function jump(n,animate){
+ const dest=Math.min(frames.length-1,Math.max(0,n)),forward=dest===idx+1;
+ idx=dest;
+ const current=raw[frames[idx]].mix, prior=idx?raw[frames[idx-1]].mix:[];
+ let changed=current.findIndex((lots,k)=>JSON.stringify(lots)!==JSON.stringify(prior[k]||{}));
+ if(current.length>prior.length)changed=prior.length;
+ if(changed>=0)pageIndex=Math.floor(changed/2);
+ paint(animate&&forward);
+}
+let graphFrame=0;
+function plot(progress=1){
  const c=el("plot"),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;
  const d=window.devicePixelRatio||1;c.width=Math.round(w*d);c.height=Math.round(h*d);const g=c.getContext("2d");g.scale(d,d);
  const log=el("mode").value==="log", vals=frames.flatMap(i=>log?[raw[i].best,raw[i].bound]:[raw[i].best]).filter(Number.isFinite);
@@ -94,35 +131,90 @@ function plot(){
  for(let i=0;i<3;i++){const v=lo+(hi-lo)*i/2;g.strokeStyle="#436250";g.fillStyle="#c0d7c4";g.beginPath();g.moveTo(left,y(v));g.lineTo(right,y(v));g.stroke();g.fillText(new Intl.NumberFormat("zh-CN",{maximumSignificantDigits:3}).format(v),left-4,y(v)+3);}
  for(const key of (log?["bound","best"]:["best"])){let prev=null;g.lineWidth=2;g.strokeStyle=key==="best"?"#adf2bb":"#e4bd7b";g.setLineDash(key==="bound"?[4,3]:[]);g.beginPath();
  for(let j=0;j<=idx;j++){const v=raw[frames[j]][key];if(!Number.isFinite(v)){prev=null;continue;}
- if(prev!==null){g.lineTo(x(j),y(prev));g.lineTo(x(j),y(v));}else g.moveTo(x(j),y(v));prev=v;}g.stroke();g.setLineDash([]);}
- if(Number.isFinite(raw[frames[idx]].best)){g.fillStyle="#d3ffcf";g.beginPath();g.arc(x(idx),y(raw[frames[idx]].best),4,0,2*Math.PI);g.fill();}
+ if(prev!==null){
+   const fraction=j===idx?progress:1;
+   const advance=Math.min(1,fraction*1.6);
+   const rise=Math.max(0,(fraction-.625)/.375);
+   g.lineTo(x(j-1)+(x(j)-x(j-1))*advance,y(prev));
+   if(advance===1)g.lineTo(x(j),y(prev)+(y(v)-y(prev))*rise);
+ }else g.moveTo(x(j),y(v));prev=v;}g.stroke();g.setLineDash([]);}
+ if(progress>=1&&Number.isFinite(raw[frames[idx]].best)){g.fillStyle="#d3ffcf";g.beginPath();g.arc(x(idx),y(raw[frames[idx]].best),4,0,2*Math.PI);g.fill();}
+}
+function drawTransition(animate){
+ cancelAnimationFrame(graphFrame);
+ if(!animate||reduced||!idx){plot();return;}
+ const start=performance.now();
+ function tick(now){const f=Math.max(0,Math.min(1,(now-start)/650));plot(f);if(f<1)graphFrame=requestAnimationFrame(tick);}
+ graphFrame=requestAnimationFrame(tick);
+}
+function makeCard(root,k){
+ const box=add(root,"section","recipe"),head=add(box,"div","line");
+ add(head,"h3","","第 "+(k+1)+" 套");
+ return {box,total:add(head,"span","subtotal"),diff:add(box,"div","recipeDelta"),
+         rows:add(box,"div"),empty:add(box,"p","empty"),exits:add(box,"p","exits"),byLot:new Map()};
+}
+function makeRow(host,lot){
+ const row=add(host,"div","batch"),line=add(row,"div","line");add(line,"span","lot",lot);
+ const amount=add(line,"span","amount"),bar=add(row,"div","bar");
+ return {row,amount,fill:add(bar,"i"),mark:add(bar,"b"),change:add(row,"div","change"),removal:0};
+}
+function updateCard(card,lots,before,hasPrior,animate){
+ const total=sum(lots),delta=total-sum(before);
+ card.total.textContent=fmt(total)+" kg";
+ card.diff.className="recipeDelta "+(delta<0?"down":delta>0?"up":"flat");
+ card.diff.textContent=!total&&!sum(before)?"待加入":!hasPrior?"起始用量":delta?"本套 "+sign(delta)+" kg":"本套总重持平";
+ card.empty.hidden=!!total;card.empty.textContent=total?"":"此时尚未使用这套配方。";
+ for(const [lot,parts] of card.byLot){
+   if(Object.hasOwn(lots,lot))continue;
+   const drop=()=>{parts.row.remove();card.byLot.delete(lot);};
+   if(!animate){clearTimeout(parts.removal);drop();continue;}
+   if(!parts.removal){parts.row.classList.add("leaving");parts.removal=setTimeout(drop,680);}
+ }
+ for(const [lot,n] of Object.entries(lots).sort((a,b)=>a[0].localeCompare(b[0]))){
+   const old=Object.hasOwn(before,lot)?before[lot]:0,change=n-old;
+   let parts=card.byLot.get(lot);
+   if(!parts){parts=makeRow(card.rows,lot);card.byLot.set(lot,parts);
+     if(animate){parts.row.animate([{opacity:0,transform:"translateY(5px)"},{opacity:1,transform:"none"}],{duration:620});parts.fill.getBoundingClientRect();}
+   }
+   clearTimeout(parts.removal);parts.removal=0;parts.row.classList.remove("leaving");
+   parts.amount.textContent=fmt(n)+" kg";
+   parts.fill.style.transitionDuration=animate?".85s":"0s";parts.fill.style.width=100*n/cap+"%";
+   parts.mark.style.opacity=hasPrior&&old&&change?".75":"0";parts.mark.style.left="calc("+100*old/cap+"% - 1px)";
+   parts.change.className="change "+(!hasPrior||!change?"flat":change>0?"up":"down");
+   parts.change.textContent=!hasPrior?"起始":!old?"新加入　+"+fmt(n)+" kg":change?sign(change)+" kg":"用量持平";
+ }
+ const gone=Object.keys(before).filter(k=>!Object.hasOwn(lots,k));
+ card.exits.textContent=gone.length?"退出　"+gone.map(l=>l+"（−"+fmt(before[l])+" kg）").join("、"):"";
 }
 function showMix(current,prior,animate){
- const root=el("recipes"),next=new Map();root.replaceChildren();
- const groups=Math.max(current.length,prior?.length||0,current.length&&pair?2:0);
- if(!groups)add(root,"p","empty","此刻尚未记录到正投料配方。");
- for(let k=0;k<groups;k++){
-   const lots=current[k]||{},before=prior?.[k]||{},total=sum(lots),diff=total-sum(before);
-   const box=add(root,"section","recipe"),head=add(box,"div","line");add(head,"h3","","第 "+(k+1)+" 套");add(head,"span","subtotal",fmt(total)+" kg");
-   add(box,"div","recipeDelta "+(diff<0?"down":"flat"),!total&&!sum(before)?"待加入":prior?(diff?"本套 "+sign(diff)+" kg":"本套总重持平"):"起始用量");
-   if(!total&&!sum(before))add(box,"p","empty","此时尚未使用这套配方。");
-   for(const [lot,n] of Object.entries(lots).sort((a,b)=>a[0].localeCompare(b[0]))){
-     const key=JSON.stringify([k,lot]),old=before[lot]||0,change=n-old;
-     const row=add(box,"div","batch"),line=add(row,"div","line");add(line,"span","lot",lot);add(line,"span","amount",fmt(n)+" kg");
-     const bar=add(row,"div","bar"),fill=add(bar,"i");if(prior&&old>0&&change){const m=add(bar,"b");m.style.left="calc("+100*old/cap+"% - 1px)";}
-     const width=100*n/cap+"%";fill.style.width=animate&&!reduced?(displayed.get(key)||"0%"):width;next.set(key,width);
-     if(animate&&!reduced){requestAnimationFrame(()=>requestAnimationFrame(()=>{fill.style.width=width;}));}
-     add(row,"div","change "+(!prior||!change?"flat":change>0?"up":"down"),!prior?"起始":!old?"新加入　+"+fmt(n)+" kg":change?sign(change)+" kg":"用量持平");
+ const root=el("recipes"),available=Math.max(1,current.length,prior?.length||0);
+ pageIndex=Math.max(0,Math.min(pageIndex,Math.ceil(available/2)-1));
+ const first=2*pageIndex,limit=Math.min(first+2,Math.max(available,Math.min(first+2,totalRuns)));
+ el("pairBack").disabled=!pageIndex;el("pairNext").disabled=first+2>=available;
+ set("pairLabel",(available>2?"第 "+(first+1)+(first+2<=available?"–"+(first+2):"")+" 套 / ":"")+"已用 "+current.length+" 套");
+ root.classList.toggle("solo",totalRuns<=1);
+ const smooth=animate&&!reduced;
+ if(previousPage!==pageIndex){
+   const previous=root.parentElement.querySelector(".pageGhost");previous?.remove();
+   if(smooth&&previousPage>=0){
+     const ghost=root.cloneNode(true);ghost.removeAttribute("id");ghost.className="pageGhost";ghost.setAttribute("aria-hidden","true");root.after(ghost);
+     const fade=ghost.animate([{opacity:1},{opacity:0}],{duration:520,easing:"ease-in-out",fill:"forwards"});
+     fade.onfinish=()=>ghost.remove();
    }
-   const gone=Object.keys(before).filter(lot=>!(lot in lots));if(gone.length)add(box,"p","exits","退出　"+gone.map(l=>l+"（−"+fmt(before[l])+" kg）").join("、"));
- }displayed=next;
+   root.replaceChildren();cards.clear();previousPage=pageIndex;
+ }
+ for(let k=first;k<limit;k++){
+   if(!cards.has(k))cards.set(k,makeCard(root,k));
+   updateCard(cards.get(k),current[k]||{},prior?.[k]||{},!!prior,smooth);
+ }
+ for(const [k,card] of cards)if(k>=limit){card.box.remove();cards.delete(k);}
 }
 function conclusion(t){
  if(t.status==="OPTIMAL"||t.status==="OPTIMAL_EXACT"||t.status==="STRICT_WITNESS_AT_GLOBAL_LOWER_BOUND")return scene.mode==="feasible_only"?"本轮已确认可行。":"本轮已证明最优。";
  if(t.status==="OPTIMAL_TOLERANCE")return "本轮达到设置的最优性容差。";
  if(t.status.includes("ERROR"))return "本轮计算或复核发生异常。";
  if(t.status.includes("INFEASIBLE"))return "原条件下已证无解。";
- return "本轮限时结束，最优值仍待证明。";
+ return "本轮搜索结束，最优值仍待证明。";
 }
 function paint(animate){
  const t=scene.trace,log=el("mode").value==="log",e=raw[frames[idx]],prev=idx?raw[frames[idx-1]]:null,max=t.direction==="max",u=t.unit;
@@ -136,21 +228,25 @@ function paint(animate){
  set("axis",log?"横轴为实际求解时间 · 绿线为可行值，虚线为理论界限":"横轴为所选配方步骤 · 绿线为实际目标值");
  showMix(e.mix,prev?.mix,animate);
  let note=prev?"增减量与上一个展示步骤相比，条形标记表示上一步用量。":"条形长度表示各批实际投料重量。";
- if(!log&&e.kind==="start"&&e.mix.length&&max)note="沿用已找到的单套配方，继续优化两套或更多套的总产量。";
+ if(!log&&e.kind==="start"&&e.mix.length&&max)note="沿用已找到的单套配方，继续搜索共享库存下的合计产量。";
  if(log)note=({start:"开始计算，读取库存和生产约束。",model:"整数模型已建立。",candidate:"HiGHS 找到更好的可行候选。",bound:"求解器更新了目标的理论界限。",finish:conclusion(t)})[e.kind]||note;
  if(end&&!log)note=conclusion(t)+" 最终"+(max?"上界 ":"下界 ")+fmt(terminal.bound)+" "+u+"。"+(e.ms!==terminal.ms?" 完成复核于 "+(terminal.ms/1000).toFixed(2)+" s。":"");
  set("note",note);set("countNote",log?"记录模型建立、候选改进、界限与最终状态":"本次共记录 "+recipes.length+" 个配方状态，当前展示 "+frames.length+" 个。");
  const mdl=t.model;set("model",mdl.constraints?fmt(mdl.constraints)+" 条约束 · "+fmt(mdl.integer_variables)+" 个整数变量":"");
- el("prev").disabled=idx===0;el("next").disabled=end;el("play").disabled=frames.length<2;el("scrub").value=idx;plot();
+ el("prev").disabled=idx===0;el("next").disabled=end;el("play").disabled=frames.length<2;el("scrub").value=idx;drawTransition(animate);
 }
 scenes.forEach((s,i)=>{add(el("scene"),"option","",s.label).value=i;});
+el("pairBack").onclick=()=>{halt();pageIndex--;paint(true);};
+el("pairNext").onclick=()=>{halt();pageIndex++;paint(true);};
 el("scene").onchange=selectScene;el("mode").onchange=selectMode;el("play").onclick=()=>timer===null?play():halt();
 el("speed").onchange=()=>{if(timer!==null)play();};el("prev").onclick=()=>{halt();jump(idx-1,false);};el("next").onclick=()=>{halt();jump(idx+1,true);};
 el("scrub").oninput=e=>{halt();jump(+e.target.value,false);};el("plot").onclick=e=>{const rect=e.currentTarget.getBoundingClientRect(),fraction=Math.max(0,Math.min(1,(e.clientX-rect.left-46)/Math.max(1,rect.width-56)));
  halt();jump(el("mode").value==="log"?frames.reduce((best,n,j)=>Math.abs(raw[n].ms-fraction*raw.at(-1).ms)<Math.abs(raw[frames[best]].ms-fraction*raw.at(-1).ms)?j:best,0):Math.round(fraction*(frames.length-1)),false);};
 // Open on the richest observed trajectory when a report offers a long replay.
 const lengths=scenes.map(s=>candidateIndices(s.trace.events,s.trace.direction).length);
-if(Math.max(...lengths)>=16)el("scene").value=lengths.indexOf(Math.max(...lengths));
+const unlimited=scenes.findIndex(s=>s.unlimited);
+if(unlimited>=0)el("scene").value=unlimited;
+else if(Math.max(...lengths)>=16)el("scene").value=lengths.indexOf(Math.max(...lengths));
 selectScene();
 if(!reduced&&frames.length>1){
  let auto;
@@ -160,5 +256,5 @@ if(!reduced&&frames.length>1){
  observer.observe(el("best"));
  for(const kind of ["pointerdown","keydown"])document.addEventListener(kind,()=>{observer.disconnect();clearTimeout(auto);},{once:true});
 }
-new ResizeObserver(plot).observe(el("plot"));document.addEventListener("visibilitychange",()=>{if(document.hidden)halt();});
+new ResizeObserver(()=>plot()).observe(el("plot"));document.addEventListener("visibilitychange",()=>{if(document.hidden)halt();});
 </script></body></html>

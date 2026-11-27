@@ -29,6 +29,19 @@ def check_demo(inventory_path: Path) -> None:
         )).run()
         assert not page.exception and page.session_state["wizard_step"] == 1
         assert len(page.session_state["pool"]) == 38
+        from dataclasses import replace
+        from src.demo_examples import DEMO_BATCH, demo_order
+        from src.capacity import capacity_conditions
+        from src.agent_tools import make_capacity_call, execute_tool
+        from src.data_loader import compute_inventory_snapshot_hash
+        sample = next(b for b in page.session_state["pool"] if b.batch_id==DEMO_BATCH)
+        three = [replace(sample,batch_id=f"CHECK-{i}",bags=[100],stock_kg=100,orig_weight_kg=100) for i in range(3)]
+        conditions = capacity_conditions(demo_order(100,0))
+        conditions.update(locked_batches=[], min_use_kg=1)
+        call=make_capacity_call(conditions,compute_inventory_snapshot_hash(three),max_run_kg=100)
+        multiple=execute_tool(call,three)["multiple"]
+        assert multiple["status"]=="OPTIMAL" and multiple["feasible_kg"]==300 and len(multiple["recipes"])==3
+        print("PASS unlimited capacity from packaged solver",flush=True)
         assert len(page.dataframe[0].value) == 38
         assert next(item for item in page.expander if item.label == "查看格式检查详情").proto.expanded
         page.file_uploader[0].set_value(None).run()

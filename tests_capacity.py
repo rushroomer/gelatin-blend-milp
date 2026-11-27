@@ -89,6 +89,45 @@ class Capacity(unittest.TestCase):
             self.assertEqual(sum(x["total_kg"] for x in s["recipes"]), expected)
         self.assertFalse(r["can_issue_order"])
 
+    def test_unlimited_matches_exhaustive(self):
+        rng = random.Random(792)
+        for i in range(12):
+            p = pool_of(
+                [rng.randint(2, 4) for _ in range(3)],
+                [rng.choice([229, 230, 231]) for _ in range(3)],
+            )
+            c = conditions(
+                min_batches=1,
+                max_batches=2,
+                min_use_kg=1,
+                min_split_kg=1,
+                max_split_bags=i % 2,
+                allow_tail_full_clear=bool(i % 2),
+                max_weight_spread_kg=2,
+            )
+            with self.subTest(i=i):
+                horizon = sum(b.stock_kg for b in p) // 2
+                self.check(
+                    run(p, c, None, 2, 4),
+                    exhaustive(p, c, 1, 2, 4),
+                    exhaustive(p, c, horizon, 2, 4),
+                )
+
+    def test_unlimited_shared_bag_and_omitted_parameter(self):
+        p = pool_of([41], [230])
+        c = conditions(max_split_bags=1, min_split_kg=1, max_batches=1)
+        call = make_capacity_call(c, compute_inventory_snapshot_hash(p), max_run_kg=1)
+        del call["arguments"]["max_runs"]
+        result = execute_tool(call, p)
+        self.check(result, 1, 41)
+        self.assertIsNone(result["max_runs"])
+        bags = [run["items"][0]["bags"][0] for run in result["multiple"]["recipes"]]
+        self.assertEqual(
+            [(b["bag_index"], b["before_kg"], b["remaining_kg"]) for b in bags],
+            [(1, kg, kg - 1) for kg in range(41, 0, -1)],
+        )
+        self.check(run(p, c, 2, maximum=1), 1, 2)
+
     def test_greedy_trap(self):
         # One 8 kg run consumes 2+2+4, leaving only a 5 kg run.
         # Joint planning instead makes two 7 kg runs with 5+2 in each.

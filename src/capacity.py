@@ -281,7 +281,17 @@ def _read_plan(pool, req, runs, quality, vector, minimum, cap):
     return plan
 
 
-def _scenario(pool, req, count, minimum, cap, deadline, fallback=None):
+def _scenario(
+    pool,
+    req,
+    count,
+    minimum,
+    cap,
+    deadline,
+    fallback=None,
+    label=None,
+    on_improvement=None,
+):
     plan = fallback or []
     kg = sum(run["total_kg"] for run in plan)
     upper = min(sum(b.stock_kg for b in pool), count * cap)
@@ -291,7 +301,8 @@ def _scenario(pool, req, count, minimum, cap, deadline, fallback=None):
         kg,
         upper,
         [r["lot_weights_kg"] for r in plan],
-        label="单配方" if count == 1 else f"最多 {count} 套合计",
+        label=label or ("单配方" if count == 1 else f"最多 {count} 套合计"),
+        on_improvement=on_improvement,
     )
 
     def response(status, **extra):
@@ -344,6 +355,189 @@ def _scenario(pool, req, count, minimum, cap, deadline, fallback=None):
     else:
         status = "FEASIBLE_LIMIT" if kg else "TIMEOUT_UNKNOWN"
     return response(status)
+
+
+def _pooled_upper(pool, req, deadline):
+    """All feasible runs combined satisfy these linear quality and stock constraints."""
+    upper = sum(
+        b.stock_kg for b in pool if req.demo_share_max or not b.is_reconstructed_demo
+    )
+    if monotonic() >= deadline:
+        return upper
+    model = _HighsBuilder(time_limit=deadline - monotonic())
+    amounts = [model.add_var(0, b.stock_kg, cost=-1) for b in pool]
+    for bound, (limit, values) in _quality(pool, req).items():
+        model.add_constr(
+            {x: v - limit for x, v in zip(amounts, values)},
+            **({"lb": 0} if bound.endswith("_min") else {"ub": 0}),
+        )
+    model.add_constr(
+        {
+            x: 100 * b.is_reconstructed_demo - req.demo_share_max
+            for x, b in zip(amounts, pool)
+        },
+        ub=0,
+    )
+    res = model.solve(deadline=deadline)
+    if (
+        res.status.startswith("OPTIMAL")
+        and res.values is not None
+        and isfinite(res.dual_bound)
+    ):
+        return min(upper, floor(-res.dual_bound + 1e-6))
+    return upper
+
+
+def _run_limit(pool, req, minimum):
+    # Each positive run uses distinct lots and at least one integer kg per selected lot.
+    per_lot = 1 if req.allow_tail_full_clear else max(1, req.min_use_kg)
+    count = sum(b.stock_kg for b in pool) // max(minimum, per_lot * req.min_batches)
+    if req.max_split_bags == 0:
+        count = min(count, sum(len(b.bags) for b in pool) // req.min_batches)
+    for locked in req.locked_batches:
+        count = min(
+            count, sum(b.stock_kg for b in pool if b.batch_id == locked) // per_lot
+        )
+    return count
+
+
+def _unlimited(pool, req, single, minimum, cap, deadline, horizon):
+    """Extend checked plans on the residual ledger; retain a horizon-independent bound."""
+    plan = list(single["recipes"])
+    kg = single["feasible_kg"]
+    upper = _pooled_upper(pool, req, deadline)
+    if upper < kg:
+        upper = sum(b.stock_kg for b in pool)
+    if not kg and single["status"] == "OPTIMAL":
+        upper = 0
+    trace = SearchTrace(
+        "max",
+        "kg",
+        kg,
+        upper,
+        [r["lot_weights_kg"] for r in plan],
+        label="不限套数合计",
+    )
+    if (
+        kg < upper
+        and horizon <= 32
+        and horizon * sum(len(b.bags) for b in pool) <= 1200
+    ):
+        # Every feasible number of runs fits this joint model, so its dual is global.
+        return _scenario(
+            pool, req, horizon, minimum, cap, deadline, plan, label="不限套数合计"
+        )
+    balances = {(b.batch_id, b.storage_unit_id): list(b.bags) for b in pool}
+
+    def consume(run):
+        for item in run["items"]:
+            left = balances[item["batch_id"], item["storage_unit_id"]]
+            for bag in item["bags"]:
+                j = bag["bag_index"] - 1
+                if (
+                    left[j] != bag["before_kg"]
+                    or left[j] - bag["used_kg"] != bag["remaining_kg"]
+                ):
+                    raise ValueError("跨套原袋余量核对失败")
+                left[j] = bag["remaining_kg"]
+
+    for run in plan:
+        consume(run)
+    while kg < upper and monotonic() < deadline and len(plan) < horizon:
+        residual = []
+        original_indices = {}
+        for b in pool:
+            key = (b.batch_id, b.storage_unit_id)
+            left = balances[key]
+            indices = [i for i, w in enumerate(left) if w]
+            if indices:
+                original_indices[key] = indices
+                residual.append(
+                    replace(b, bags=[left[i] for i in indices], stock_kg=sum(left))
+                )
+        if not residual or not set(req.locked_batches) <= {
+            b.batch_id for b in residual
+        }:
+            break
+        prefix = [r["lot_weights_kg"] for r in plan]
+
+        def observe(weight, mix):
+            if kg + weight > trace.best:
+                trace.best, trace.mix = kg + weight, prefix + mix
+                trace.record("candidate")
+
+        # Local dual bounds describe the current residual only; retain the pooled global bound.
+        stage = _scenario(
+            residual,
+            req,
+            1,
+            minimum,
+            cap,
+            min(deadline, monotonic() + 3.5),
+            label=f"第 {len(plan) + 1} 套 · 剩余库存",
+            on_improvement=observe,
+        )
+        if stage["status"] == "SOLVER_ERROR":
+            return dict(
+                status="SOLVER_ERROR",
+                error=stage.get("error", "剩余库存求解异常"),
+                feasible_kg=kg,
+                upper_bound_kg=upper,
+                recipes=plan,
+                search_trace=trace.finish("SOLVER_ERROR", kg, upper, prefix),
+            )
+        if not stage["recipes"]:
+            break
+        run = stage["recipes"][0]
+        for item in run["items"]:
+            indices = original_indices[item["batch_id"], item["storage_unit_id"]]
+            for bag in item["bags"]:
+                bag["bag_index"] = indices[bag["bag_index"] - 1] + 1
+        consume(run)
+        run["run"] = len(plan) + 1
+        plan.append(run)
+        kg += run["total_kg"]
+        observe(0, [run["lot_weights_kg"]])
+    # Reconsider earlier choices together if sequential extensions leave time.
+    # A restricted-depth joint solve contributes witnesses only, never a global dual.
+    if kg < upper and monotonic() < deadline - 0.15:
+        bag_count = sum(len(b.bags) for b in pool)
+        depth = horizon if horizon * bag_count <= 3500 else min(horizon, len(plan) + 2)
+        if depth >= len(plan) and depth * bag_count <= 10000:
+
+            def observe_joint(weight, mix):
+                if weight > trace.best:
+                    trace.best, trace.mix = weight, mix
+                    trace.record("candidate")
+
+            joint = _scenario(
+                pool,
+                req,
+                depth,
+                minimum,
+                cap,
+                deadline,
+                plan,
+                label=f"联合调整 · {depth} 套",
+                on_improvement=observe_joint,
+            )
+            if joint["status"] != "SOLVER_ERROR":
+                kg, plan = joint["feasible_kg"], joint["recipes"]
+                if depth == horizon:
+                    upper = min(upper, joint["upper_bound_kg"])
+    status = (
+        "OPTIMAL" if kg == upper else ("FEASIBLE_LIMIT" if kg else "TIMEOUT_UNKNOWN")
+    )
+    return dict(
+        status=status,
+        feasible_kg=kg,
+        upper_bound_kg=upper,
+        recipes=plan,
+        search_scope="RESIDUAL_EXTENSION_WITH_GLOBAL_BOUND",
+        search_trace=trace.finish(
+            status, kg, upper, [r["lot_weights_kg"] for r in plan]
+        ),
+    )
 
 
 def capacity_report(pool, req, max_runs, min_run_kg, max_run_kg, budget):
@@ -405,7 +599,8 @@ def capacity_report(pool, req, max_runs, min_run_kg, max_run_kg, budget):
             warnings=warnings,
         )
     eligible_kg = sum(b.stock_kg for b in eligible)
-    count = min(max_runs, eligible_kg // min_run_kg)
+    physical_limit = _run_limit(eligible, req, min_run_kg)
+    count = physical_limit if max_runs is None else min(max_runs, physical_limit)
     if not count or cap < min_run_kg:
         zero = {
             "status": "OPTIMAL",
@@ -422,13 +617,18 @@ def capacity_report(pool, req, max_runs, min_run_kg, max_run_kg, budget):
         )
     single_deadline = start + budget * (0.4 if count > 1 else 1)
     single = _scenario(eligible, req, 1, min_run_kg, cap, single_deadline)
-    multi = (
-        single
-        if count == 1
-        else _scenario(
-            eligible, req, count, min_run_kg, cap, start + budget, single["recipes"]
+    if max_runs is None and count > 1:
+        multi = _unlimited(
+            eligible, req, single, min_run_kg, cap, start + budget, count
         )
-    )
+    else:
+        multi = (
+            single
+            if count == 1
+            else _scenario(
+                eligible, req, count, min_run_kg, cap, start + budget, single["recipes"]
+            )
+        )
     return dict(
         report,
         status="COMPLETED",

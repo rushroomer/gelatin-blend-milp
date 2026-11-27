@@ -10,6 +10,11 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from openpyxl import load_workbook
 
+if __package__:
+    from .sync_delivery import sync_delivery
+else:
+    from sync_delivery import sync_delivery
+
 PROJECT = Path(__file__).resolve().parents[1]
 DESKTOP = PROJECT / "desktop"
 BASE_PYTHON = Path(sys.base_prefix)
@@ -117,6 +122,7 @@ def main() -> None:
                     raise RuntimeError(f"Archive verification failed: {damaged}")
         for artifact, folder in ((exe, SAVED), (sample, SAVED), (source_archive, PROJECT), (exe_archive, PROJECT)):
             artifact.replace(folder / artifact.name)
+        sync_delivery(PROJECT)
         print(f"{exe.name}: {(SAVED / exe.name).stat().st_size:,} bytes; build {build_id}", flush=True)
 
 

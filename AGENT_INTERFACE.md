@@ -41,7 +41,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 
 ## 用户问「现有库存最多能配多少」
 
-前驱确认产品规格、冻力与粘度等区间、每套的选材条件和最多允许生产的套数。用户有设备限制时再填写单套投料上下限。在网页「填写配料要求」里可以直接测算并下载相同的 JSON。CLI 沿用上面的 `blend_tool.py call`，无需订单目标重量。
+前驱确认产品规格、冻力与粘度等区间、每套的选材条件。用户指定套数上限时再填写该值。用户有设备限制时再填写单套投料上下限。在网页「填写配料要求」里可以直接测算并下载相同的 JSON。CLI 沿用上面的 `blend_tool.py call`，无需订单目标重量。
 
 ```json
 {
@@ -55,7 +55,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
       "min_batches": 2, "max_batches": 4, "min_use_kg": 300,
       "max_weight_spread_kg": 100, "demo_share_max": 0, "max_split_bags": 4
     },
-    "max_runs": 2,
+    "max_runs": null,
     "min_run_kg": 1,
     "max_run_kg": null,
     "solve_budget_seconds": 20
@@ -64,7 +64,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 ```
 
 - `conditions` 采用同一套规格默认值、准入和选材字段。响应回显实际条件。已启用的质量区间、用料批数、批间重量差和必用批号分别约束每一套配方。只对用量大于零的批号计算重量差。每套可以选择不同的半成品组合。
-- `max_runs` 为正整数，表示同一目标规格最多可做几套。`min_run_kg` 默认为 1，`max_run_kg` 默认为空，表示按库存求上限。计算量为整数 kg；`basis=BLENDED_INPUT_MASS` 表示混配投入，不含后续工序损耗或售价。
+- `max_runs` 省略或传 null 时表示不限套数，也可传正整数指定最多套数。`multiple.recipes` 的长度为本次实际使用的套数。不限套数受库存、每套最小投料与原有选材条件约束。小库存可按物理可行套数建联合模型；较大库存先按余量扩展可行方案，再按剩余时间尝试联合调整。合计上界取全库存的有效界限。只有达到全局上界或完整联合模型给出证明时才能称为最大产量。`min_run_kg` 默认为 1，`max_run_kg` 默认为空，表示按库存求上限。计算量为整数 kg；`basis=BLENDED_INPUT_MASS` 表示混配投入，不含后续工序损耗或售价。
 - `single` 与 `multiple` 为同一初始库存的两种生产安排，分别最大化单套用量和多套合计用量。二者应并列比较。多套方案内每个库存单元、每袋的余量随生产顺序更新。
 - 后驱按每个场景的 `status` 表述结果。`OPTIMAL` 表示已核验配方达到数学上界；`FEASIBLE_LIMIT` 报告已找到重量 `feasible_kg` 和上界 `upper_bound_kg`；`TIMEOUT_UNKNOWN` 表示搜索尚未找到正产量，最大值仍待确定。只有最优上下界均为零才报告可配 0 kg。`SOLVER_ERROR` 应提示计算异常。
 - `recipes[]` 依次给出每套总重、按批号合计的投料量、批间重量差和启用的质量预测。其 `items[]` 给出库位、库存表行、补估和安全缺测字段，以及以原袋为索引的使用前重量、实投量和余量。后驱可据此复算质量与用料。产能报告均为预览，`can_issue_order=false`。
