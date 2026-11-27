@@ -14,6 +14,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 DESKTOP = PROJECT / "desktop"
 BASE_PYTHON = Path(sys.base_prefix)
 SAVED = PROJECT / "配方智能体demo"
+ARCHIVED_REPLAY = PROJECT / "演示交付" / "求解过程交互回放.html"
 STDLIB_DLLS = (
     "python.exe", "pythonw.exe", "python313.dll", "python3.dll", "vcruntime140.dll",
     "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll", "LICENSE_PYTHON.txt",
@@ -48,6 +49,8 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
                             ("demo_data", "*.xlsx"), ("solver_wheels", "*.whl")):
         files.extend(sorted((PROJECT / folder).glob(pattern)))
+    if ARCHIVED_REPLAY.is_file():
+        files.append(ARCHIVED_REPLAY)
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         for path in files:
             method = ZIP_STORED if path.suffix in {".whl", ".xlsx"} else ZIP_DEFLATED
@@ -74,6 +77,8 @@ def main() -> None:
             add_tree(bundle, BASE_PYTHON / "DLLs", "python/DLLs", {"__pycache__"})
             add_tree(bundle, Path(sys.prefix, "Lib", "site-packages"), "python/Lib/site-packages", PACKAGES_SKIP)
             bundle.write(PROJECT / "app.py", "app.py")
+            if ARCHIVED_REPLAY.is_file():
+                bundle.write(ARCHIVED_REPLAY, ARCHIVED_REPLAY.relative_to(PROJECT))
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             for path in sorted((PROJECT / "src").glob("*.py")):
                 bundle.write(path, f"src/{path.name}")

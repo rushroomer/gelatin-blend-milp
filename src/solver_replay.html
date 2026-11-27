@@ -1,127 +1,164 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配方求解回放</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配方演进 · 求解回放</title>
 <style>
-:root{color-scheme:dark;--ground:#102627;--panel:#183435;--line:#355252;--ink:#f4f7ee;--soft:#b6cbbe;--mint:#8be8b5;--gold:#ffd48c}
-*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#edf2ed;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
-main{max-width:1160px;margin:auto;background:var(--ground);border-radius:18px;overflow:hidden;padding:clamp(17px,3vw,34px)}
-header,.row,.legend,.controls,.pacing,.segment{display:flex;align-items:center;gap:10px}.row,header{justify-content:space-between}header{align-items:flex-start;flex-wrap:wrap}
-h1{font-size:clamp(25px,3vw,38px);line-height:1.2;margin:0;letter-spacing:-.04em;font-weight:650}p{margin:5px 0;color:var(--soft)}
-select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid #547271;border-radius:7px;padding:7px 12px;cursor:pointer}
-select{max-width:100%}button:disabled{opacity:.38;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-#scope{margin:14px 0 15px;padding:9px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px;color:var(--soft)}
-.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);gap:14px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
-h2{font-size:15px;font-weight:650;margin:0}.legend{font-size:12px;color:var(--soft);gap:15px;flex-wrap:wrap}
-.dot{display:inline-block;width:12px;height:3px;vertical-align:middle;margin:0 4px 2px 0;background:var(--mint)}.dot.gold{background:var(--gold)}
-#plot{display:block;width:100%;height:186px;cursor:crosshair}.metrics{display:flex;gap:clamp(12px,4vw,46px);margin:12px 0 0;flex-wrap:wrap}
-.small{font-size:12px;color:var(--soft)}.num{font:600 clamp(21px,3vw,32px)/1.2 ui-monospace,Consolas,monospace;letter-spacing:-.06em;color:var(--mint)}
-#bound{color:var(--gold)}#moment{color:var(--mint);font-weight:650;font-size:14px}.narrative{font-size:18px;line-height:1.5;margin:8px 0 13px}
-#mix{max-height:226px;overflow:auto;padding-right:4px}#mix .batch{display:grid;grid-template-columns:minmax(0,1fr) minmax(42px,.7fr) auto;gap:9px;align-items:center;margin:3px 0;font-size:12px;font-variant-numeric:tabular-nums}
-.batch span:first-child{overflow-wrap:anywhere}.track{height:6px;background:#284747;border-radius:4px;overflow:hidden}.fill{height:100%;background:#86cda9;border-radius:4px}
-h3{font-size:13px;margin:12px 0 3px}.controls{flex-wrap:wrap;margin-top:14px}#play{background:var(--mint);border-color:var(--mint);color:#102927;font-weight:650;min-width:98px}
-input[type=range]{accent-color:var(--mint);cursor:pointer;min-width:100px;flex:1}output{font:13px ui-monospace,monospace;color:var(--soft);white-space:nowrap}
-.pacing{justify-content:space-between;flex-wrap:wrap;margin-top:10px}.pacing span{font-size:12px;color:var(--soft)}.pacing button{font-size:12px;padding:4px 9px}
-@media(max-width:720px){.grid{grid-template-columns:1fr}.card{padding:12px}#mix{max-height:160px}.row{flex-wrap:wrap}#plot{height:150px}header select{font-size:14px}.controls{gap:6px}}
+:root{color-scheme:light;--ink:#152d24;--soft:#53675b;--line:#cbd5c7;--paper:#f6f7f1;--green:#166444;--red:#974b3a;--mint:#adf2bb}
+*{box-sizing:border-box}body{margin:0;background:#e8ece4;color:var(--ink);font:15px/1.45 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1320px;margin:auto;background:var(--paper);padding:clamp(15px,2.4vw,32px);border:1px solid var(--line);border-radius:16px}
+header,.line,.tools,.transport,.stats,.head,.switches{display:flex;align-items:center;gap:12px}header,.line,.head{justify-content:space-between}header,.tools,.transport,.switches{flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3.4vw,44px);letter-spacing:-.06em;line-height:1.16}h2{font-size:20px}header p{color:var(--soft);margin-top:4px}
+label{color:var(--soft);font-size:13px}select,button{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:7px;background:#fff;padding:7px 10px;cursor:pointer}
+select{max-width:100%}button:disabled{opacity:.42;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #bd7932;outline-offset:2px}
+#scope{padding:9px 0;margin:10px 0 15px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px;color:var(--soft)}
+.stage{display:grid;grid-template-columns:minmax(270px,.84fr) minmax(0,1.6fr);gap:16px;align-items:stretch}
+.trajectory{background:#15372c;color:#f7faf2;padding:clamp(16px,2vw,25px);border-radius:12px;display:flex;flex-direction:column;min-width:0}.trajectory h2,.mutedDark{font-size:13px;color:#cee0cf;font-weight:500}
+.hero{margin:10px 0 2px;color:var(--mint);font:600 clamp(42px,5vw,70px)/1.12 Consolas,monospace;letter-spacing:-.075em;font-variant-numeric:tabular-nums}.hero small{font:15px "Segoe UI",sans-serif;color:#cfdfcf;letter-spacing:0}
+#delta{min-height:23px;color:#e7f8dd;font-size:14px}.plotArea{margin:auto 0 0}.plotArea canvas{display:block;width:100%;height:150px;cursor:crosshair}
+#axis{font-size:12px;color:#c4d7c6}.foot{border-top:1px solid #3b5949;margin-top:10px;padding-top:10px;display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#d3e1d3}
+.board{border:1px solid var(--line);background:#fff;border-radius:12px;padding:clamp(12px,1.6vw,22px);min-width:0}
+.eyebrow,.muted{color:var(--soft);font-size:12px}.head{align-items:baseline;margin-bottom:12px}.head strong{font-weight:650}
+#recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,228px),1fr));gap:12px;max-height:540px;overflow:auto}
+.recipe{background:#f7f8f3;border:1px solid #dfe5d9;border-radius:9px;padding:12px;min-width:0;align-self:start}
+.recipe h3{font-size:14px}.subtotal{font:600 19px Consolas,monospace;white-space:nowrap}.batch{margin-top:11px}.batch .line{align-items:baseline;gap:4px}
+.lot{font:600 13px Consolas,monospace;overflow-wrap:anywhere}.amount{font:14px Consolas,monospace;white-space:nowrap}.bar{height:7px;background:#e0e8da;position:relative;border-radius:3px;overflow:hidden;margin:4px 0 2px}
+.bar i{display:block;height:100%;width:0;background:#388361;transition:width .65s ease;border-radius:3px}.bar b{position:absolute;top:0;bottom:0;width:2px;background:#384a3b;opacity:.75}
+.change{font-size:11px;font-variant-numeric:tabular-nums}.up{color:var(--green)}.down{color:var(--red)}.flat{color:#617267}
+.exits{font-size:12px;color:var(--red);margin-top:8px;overflow-wrap:anywhere}.recipeDelta{font-size:12px;min-height:16px}.frameNote{margin-top:12px;border-top:1px solid var(--line);padding-top:9px;font-size:13px;color:var(--soft)}
+.nav{border:1px solid var(--line);border-radius:10px;margin-top:14px;padding:11px 14px;background:#edf1e6}.nav .line{flex-wrap:wrap}.tools{gap:7px}
+#play{color:#fff;background:#1f5e40;border-color:#1f5e40;font-weight:650;min-width:89px}#scrub{width:100%;margin:10px 0 3px;accent-color:var(--green);cursor:pointer}
+#clock{font-variant-numeric:tabular-nums}.aside{font-size:12px;color:var(--soft);margin-top:8px}.empty{font-size:14px;color:var(--soft);padding:16px 0}
+@media(max-width:780px){.stage{grid-template-columns:1fr}.plotArea canvas{height:110px}.hero{font-size:44px}.trajectory{min-height:0}.head{margin-bottom:8px}#recipes{max-height:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,187px),1fr))}}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
 </style></head><body><main>
-<header><div><h1>配方求解回放</h1><p>前端把需求转成约束。HiGHS 在这些约束内搜索配方，并计算还能改进多少。</p></div>
-<label><span class="small">切换求解目标　</span><select id="scene" aria-label="切换求解目标"></select></label></header>
+<header><div><h1>配方演进</h1><p>跟随 HiGHS 的真实候选，查看每次改进对应的投料变化。</p></div><label>求解目标　<select id="scene" aria-label="切换求解目标"></select></label></header>
 <div id="scope"></div>
-<div class="grid"><section class="card"><div class="row"><h2 id="chartTitle">搜索轨迹</h2><div class="legend"><span><i class="dot"></i>已找到</span><span id="boundKey"><i class="dot gold"></i><span id="boundLegend"></span></span></div></div>
-<div class="metrics"><div><div id="best" class="num"></div><div class="small" id="bestLabel"></div></div><div><div id="bound" class="num"></div><div class="small" id="boundLabel"></div></div></div>
-<canvas id="plot" role="img" aria-label="搜索记录阶梯图，时间从左至右，也可使用下方时间轴逐条阅读"></canvas>
-<div class="row"><div class="small" id="meta"></div><button id="focus" style="font-size:12px;padding:4px 8px" aria-pressed="false">放大配方改进</button></div></section>
-<section class="card"><div id="moment"></div><div class="narrative" id="narration" aria-live="polite"></div>
-<div id="mix"></div></section></div>
-<div class="controls"><button id="play">▶ 播放</button><button id="prev" aria-label="上一条记录">‹</button><input id="scrub" type="range" min="0" step="1" aria-label="求解记录时间轴"><button id="next" aria-label="下一条记录">›</button><output id="clock"></output></div>
-<div class="pacing"><span>按事件回放 · 横轴为实际耗时 · 点击图表可定位</span><div class="segment"><button id="first">首个配方</button><button id="last">最后一条</button></div></div>
-<details style="margin-top:12px;color:var(--soft);font-size:13px"><summary style="cursor:pointer">求解器怎么知道还可以改进多少？</summary>
-<p>以最大产量为例，先用库存总量和设备容量得到一个上限。搜索时，求解器可以暂时放宽整数限制，估算一组选择在最理想情况下能配多少。如果连这个上限都无法超过已找到的配方，就可以排除整组选择。其余选择继续细分，直到上下界相遇，或用完本轮时间。</p></details>
+<div class="stage"><section class="trajectory"><div class="line"><h2 id="metric"></h2><span class="mutedDark" id="step"></span></div>
+<div class="hero"><span id="best">—</span> <small id="unit"></small></div><div id="delta"></div>
+<div class="plotArea"><canvas id="plot" aria-label="候选目标值阶梯图，点击可定位" role="img"></canvas><div id="axis"></div></div>
+<div class="foot"><span id="bound"></span><span id="elapsed"></span></div></section>
+<section class="board"><div class="head"><h2>当前配方单</h2><span class="muted">投料单位 kg</span></div><div id="recipes"></div><p id="note" class="frameNote"></p></section></div>
+<div class="nav"><div class="line"><div class="transport"><button id="play">▶ 播放</button><button id="prev" aria-label="上一步">‹</button><button id="next" aria-label="下一步">›</button><strong id="clock"></strong></div>
+<div class="tools"><select id="mode" aria-label="回放内容"></select><select id="speed" aria-label="播放速度"><option value="3200">慢放 · 3.2 秒/步</option><option value="2200">标准 · 2.2 秒/步</option><option value="1050">快放 · 1 秒/步</option></select></div></div>
+<input type="range" id="scrub" min="0" step="1" aria-label="求解记录时间轴"><div class="line muted"><span id="countNote"></span><span id="model"></span></div></div>
+<details class="aside"><summary>怎样判断已经最优？</summary><p>对于最大产量问题，已找到的配方提供可行产量。库存、设备容量和求解中的数学界限给出产量上界。两者相遇时，最大产量得到证明。限时结束时若两者仍有距离，仍可使用已核验的可行方案做预览。</p></details>
 </main><script type="application/json" id="payload">__REPLAY_DATA__</script>
 <script>
 "use strict";
 const scenes=JSON.parse(document.getElementById("payload").textContent);
-const el=id=>document.getElementById(id), fmt=n=>n==null?"—":n.toLocaleString("zh-CN",{maximumFractionDigits:4});
-const sec=ms=>(ms/1000).toFixed(ms>=10000?1:2)+" s";
-const text=(id,v)=>{el(id).textContent=v;};
-const nc=new Intl.NumberFormat("zh-CN",{maximumSignificantDigits:3});
-let scene,events,idx=0,timer=null,focus=false;
-function halt(){if(timer!==null)clearInterval(timer);timer=null;text("play","▶ 播放");}
-function go(n){idx=Math.min(events.length-1,Math.max(0,n));paint();}
-function switchScene(){halt();focus=false;scene=scenes[Number(el("scene").value)];events=scene.trace.events;idx=events.length-1;
-  text("scope",scene.scope);el("scrub").max=idx;paint();}
-function draw(){
-  const canvas=el("plot"),w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
-  const dpr=window.devicePixelRatio||1;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
-  const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
-  const left=52,right=w-13,top=17,bottom=h-26;
-  const values=focus?events.filter(e=>e.mix.length).map(e=>e.best).filter(Number.isFinite):events.flatMap(e=>[e.best,e.bound]).filter(Number.isFinite);
-  const min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1,pad=Math.max((max-min)*0.12,0.5);
-  const lo=focus?min-pad:Math.min(0,min),hi=focus?max+pad:Math.max(lo+1,max),end=Math.max(events.at(-1).ms,0.01);
-  const X=t=>left+(right-left)*t/end,Y=v=>bottom-(bottom-top)*(v-lo)/(hi-lo);
-  ctx.font='11px "Segoe UI",sans-serif';ctx.lineWidth=1;ctx.textAlign="right";
-  for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3,y=Y(v);
-    ctx.strokeStyle="#355252";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
-    ctx.fillStyle="#b6cbbe";ctx.fillText(nc.format(v),left-6,y+4);}
-  ctx.textAlign="left";ctx.fillText("0 s",left,h-6);ctx.textAlign="right";ctx.fillText(sec(end),right,h-6);
-  const visible=events.slice(0,idx+1);
-  for(const [key,color] of [["bound","#ffd48c"],["best","#8be8b5"]]){
-    if(focus&&key==="bound")continue;
-    let prev=null;ctx.strokeStyle=color;ctx.lineWidth=2.3;ctx.setLineDash(key==="bound"?[5,4]:[]);ctx.beginPath();
-    for(const e of visible){if((focus&&!e.mix.length)||!Number.isFinite(e[key])){prev=null;continue;}
-      if(prev){ctx.lineTo(X(e.ms),Y(prev[key]));ctx.lineTo(X(e.ms),Y(e[key]));}
-      else ctx.moveTo(X(e.ms),Y(e[key]));prev=e;}
-    ctx.stroke();ctx.setLineDash([]);if(prev){ctx.fillStyle=color;ctx.beginPath();ctx.arc(X(prev.ms),Y(prev[key]),3.5,0,Math.PI*2);ctx.fill();}
-  }
-  ctx.lineWidth=1;ctx.setLineDash([2,4]);ctx.strokeStyle="#c0d9ca";ctx.beginPath();ctx.moveTo(X(events[idx].ms),top);ctx.lineTo(X(events[idx].ms),bottom);ctx.stroke();ctx.setLineDash([]);
+const el=id=>document.getElementById(id), set=(id,v)=>el(id).textContent=v;
+const fmt=n=>Number.isFinite(n)?n.toLocaleString("zh-CN",{maximumFractionDigits:4}):"—";
+const sign=n=>(n>0?"+":n<0?"−":"")+fmt(Math.abs(n));
+const sum=lots=>Object.values(lots||{}).reduce((s,n)=>s+n,0);
+const add=(parent,tag,cls="",value="")=>{const n=document.createElement(tag);n.className=cls;n.textContent=value;parent.append(n);return n;};
+const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let scene,raw,recipes,frames,idx=0,timer=null,cap=1,pair=false,displayed=new Map();
+function candidateIndices(events,direction){
+ const list=[];let last=null;
+ events.forEach((e,i)=>{if(!e.mix.length||!Number.isFinite(e.best))return;
+   if(last===null||(direction==="max"?e.best>last:e.best<last)){list.push(i);last=e.best;}
+ });return list;
 }
-function add(tag,parent,content){const item=document.createElement(tag);if(content!=null)item.textContent=content;parent.append(item);return item;}
-function showMix(e){
-  const box=el("mix");box.replaceChildren();
-  if(!e.mix.length){add("p",box,"此刻还没有可展示的正投料组合。").className="small";return;}
-  e.mix.forEach((lots,i)=>{const pairs=Object.entries(lots).sort((a,b)=>b[1]-a[1]);
-    const total=pairs.reduce((s,p)=>s+p[1],0);add("h3",box,(e.mix.length>1?"第 "+(i+1)+" 套":"当前配方")+" · "+fmt(total)+" kg · "+pairs.length+" 批");
-    for(const [name,kg] of pairs){const row=add("div",box);row.className="batch";add("span",row,name);
-      const track=add("div",row);track.className="track";const fill=add("div",track);fill.className="fill";fill.style.width=100*kg/pairs[0][1]+"%";add("span",row,fmt(kg)+" kg");}
-  });
+function highlights(indices,events,limit=16){
+ if(indices.length<=limit)return indices.slice();
+ const a=events[indices[0]].best,z=events[indices.at(-1)].best;
+ const pos=indices.map((i,j)=>0.38*j/(indices.length-1)+0.62*(events[i].best-a)/(z-a));
+ const out=[indices[0]];let last=0;
+ for(let k=1;k<limit-1;k++){const target=k/(limit-1);let j=last+1;
+   const top=indices.length-(limit-k);
+   while(j<top&&Math.abs(pos[j+1]-target)<Math.abs(pos[j]-target))j++;
+   out.push(indices[j]);last=j;}
+ return [...out,indices.at(-1)];
 }
-function describe(e){
-  const max=scene.trace.direction==="max", unit=scene.trace.unit;
-  const diff=(e.best!=null&&e.bound!=null)?Math.max(0,max?e.bound-e.best:e.best-e.bound):null;
-  const margin=diff==null?"":("按当前界限，最多还有 "+fmt(diff)+" "+unit+" 的改进空间。");
-  if(e.kind==="start")return e.mix.length?"单套已有可行配方，多套联合搜索可以从这份产量起步。":max?"先用库存和设备容量给出产量上界，再逐项加入生产约束。":"从库存、质量区间和选材要求建立本次优化问题。";
-  if(e.kind==="model")return "模型已经建立。求解器将决定选哪些半成品，以及每批投多少。";
-  if(e.kind==="candidate")return "求解器找到新的候选配方。"+(scene.mode==="feasible_only"?"本单只检查可行性。":margin);
-  if(e.kind==="bound")return max?"求解器收紧了产量上界。"+margin:"求解器提高了目标下界。"+margin;
-  const s=scene.trace.status;
-  if(s==="STRICT_WITNESS_AT_GLOBAL_LOWER_BOUND")return "已复核的配方达到该目标的全库存数学下界。";
-  if((s==="OPTIMAL"||s==="OPTIMAL_EXACT")&&scene.mode==="feasible_only")return "已找到满足本单约束的配方。目标值为零，也可能存在其他可行组合。";
-  if(s==="OPTIMAL"||s==="OPTIMAL_EXACT")return max?"可行产量与上界一致。按当前库存和约束，这就是最大混配量。":"可行目标值与下界一致。在这套约束下，这个目标已取到最小值。";
-  if(s==="OPTIMAL_TOLERANCE")return "求解已达到设置的最优性容差。"+margin;
-  if(s.includes("INFEASIBLE"))return "本次严格模型已证无可行配方。";
-  if(s.includes("ERROR"))return "计算或复核发生异常，请查看完整求解报告。";
-  if(!e.mix.length)return "本次搜索结束，尚未确认正投料配方。";
-  return "本轮留下了可行配方，最优值仍待证明。"+margin;
+function halt(){if(timer!==null)clearInterval(timer);timer=null;set("play","▶ 播放");}
+function play(){halt();if(frames.length<2)return;if(idx===frames.length-1)jump(0,false);
+ set("play","Ⅱ 暂停");timer=setInterval(()=>{jump(idx+1,true);if(idx===frames.length-1)halt();},Number(el("speed").value));}
+function selectMode(){halt();const m=el("mode").value;frames=m==="log"?raw.map((_,i)=>i):m==="all"?recipes.slice():highlights(recipes,raw);
+ if(!frames.length)frames=raw.map((_,i)=>i);
+ displayed.clear();el("recipes").replaceChildren();idx=0;el("scrub").max=frames.length-1;paint(false);}
+function selectScene(){halt();scene=scenes[+el("scene").value];raw=scene.trace.events;recipes=candidateIndices(raw,scene.trace.direction);
+ pair=raw.some(e=>e.mix.length===2)&&raw.every(e=>e.mix.length<=2);
+ cap=1;for(const e of raw)for(const lots of e.mix)for(const kg of Object.values(lots))cap=Math.max(cap,kg);
+ set("scope",scene.scope);const opts=el("mode");opts.replaceChildren();
+ if(recipes.length){add(opts,"option","","配方精选 · "+Math.min(16,recipes.length)+" 步").value="featured";
+ if(recipes.length>16)add(opts,"option","","全部配方 · "+recipes.length+" 步").value="all";}
+ add(opts,"option","","完整求解记录 · "+raw.length+" 条").value="log";selectMode();}
+function jump(n,animate){const dest=Math.min(frames.length-1,Math.max(0,n));const forward=dest===idx+1;idx=dest;paint(animate&&forward);}
+function plot(){
+ const c=el("plot"),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;
+ const d=window.devicePixelRatio||1;c.width=Math.round(w*d);c.height=Math.round(h*d);const g=c.getContext("2d");g.scale(d,d);
+ const log=el("mode").value==="log", vals=frames.flatMap(i=>log?[raw[i].best,raw[i].bound]:[raw[i].best]).filter(Number.isFinite);
+ const low=vals.length?Math.min(...vals):0,high=vals.length?Math.max(...vals):1,pad=Math.max((high-low)*.08,.5);
+ const lo=Math.max(Math.min(0,low),low-pad),hi=high+pad,left=46,right=w-10,top=10,bottom=h-19;
+ const lastMs=Math.max(.01,raw[frames.at(-1)].ms);
+ const x=j=>left+(right-left)*(log?raw[frames[j]].ms/lastMs:j/Math.max(frames.length-1,1)),y=v=>bottom-(bottom-top)*(v-lo)/(hi-lo);
+ g.font='11px "Segoe UI",sans-serif';g.textAlign="right";
+ for(let i=0;i<3;i++){const v=lo+(hi-lo)*i/2;g.strokeStyle="#436250";g.fillStyle="#c0d7c4";g.beginPath();g.moveTo(left,y(v));g.lineTo(right,y(v));g.stroke();g.fillText(new Intl.NumberFormat("zh-CN",{maximumSignificantDigits:3}).format(v),left-4,y(v)+3);}
+ for(const key of (log?["bound","best"]:["best"])){let prev=null;g.lineWidth=2;g.strokeStyle=key==="best"?"#adf2bb":"#e4bd7b";g.setLineDash(key==="bound"?[4,3]:[]);g.beginPath();
+ for(let j=0;j<=idx;j++){const v=raw[frames[j]][key];if(!Number.isFinite(v)){prev=null;continue;}
+ if(prev!==null){g.lineTo(x(j),y(prev));g.lineTo(x(j),y(v));}else g.moveTo(x(j),y(v));prev=v;}g.stroke();g.setLineDash([]);}
+ if(Number.isFinite(raw[frames[idx]].best)){g.fillStyle="#d3ffcf";g.beginPath();g.arc(x(idx),y(raw[frames[idx]].best),4,0,2*Math.PI);g.fill();}
 }
-function paint(){
-  const t=scene.trace,e=events[idx],max=t.direction==="max",boundName=max?"理论上界":"理论下界";
-  el("boundKey").hidden=focus;el("focus").disabled=!events.some(k=>k.mix.length);
-  el("focus").setAttribute("aria-pressed",String(focus));text("focus",focus?"查看完整界限":"放大配方改进");
-  text("chartTitle",focus?"可行配方的改进":max?"产量如何逼近上限":"目标值如何降低");text("best",fmt(e.best));text("bound",fmt(e.bound));
-  text("bestLabel",(max?"当前可配产量":"当前可行目标值")+" / "+t.unit);text("boundLabel",boundName+" / "+t.unit);text("boundLegend",boundName);
-  text("moment",({start:"开始计算",model:"建立整数模型",candidate:"发现可行配方",bound:"更新理论界限",finish:"本次求解结果"})[e.kind]+"　·　"+sec(e.ms));
-  text("narration",describe(e));showMix(e);el("scrub").value=idx;
-  const model=t.model,parts=[];
-  if(e.kind!=="start"&&model.constraints!=null)parts.push(fmt(model.constraints)+" 条约束",fmt(model.integer_variables)+" 个整数变量");
-  if(e.nodes!=null)parts.push("已处理 "+fmt(e.nodes)+" 个搜索节点");
-  text("meta",parts.join("　·　")||"等待本次模型记录");text("clock",(idx+1)+" / "+events.length);
-  el("prev").disabled=idx===0;el("next").disabled=idx===events.length-1;el("first").disabled=!events.some(x=>x.mix.length);draw();
+function showMix(current,prior,animate){
+ const root=el("recipes"),next=new Map();root.replaceChildren();
+ const groups=Math.max(current.length,prior?.length||0,current.length&&pair?2:0);
+ if(!groups)add(root,"p","empty","此刻尚未记录到正投料配方。");
+ for(let k=0;k<groups;k++){
+   const lots=current[k]||{},before=prior?.[k]||{},total=sum(lots),diff=total-sum(before);
+   const box=add(root,"section","recipe"),head=add(box,"div","line");add(head,"h3","","第 "+(k+1)+" 套");add(head,"span","subtotal",fmt(total)+" kg");
+   add(box,"div","recipeDelta "+(diff<0?"down":"flat"),!total&&!sum(before)?"待加入":prior?(diff?"本套 "+sign(diff)+" kg":"本套总重持平"):"起始用量");
+   if(!total&&!sum(before))add(box,"p","empty","此时尚未使用这套配方。");
+   for(const [lot,n] of Object.entries(lots).sort((a,b)=>a[0].localeCompare(b[0]))){
+     const key=JSON.stringify([k,lot]),old=before[lot]||0,change=n-old;
+     const row=add(box,"div","batch"),line=add(row,"div","line");add(line,"span","lot",lot);add(line,"span","amount",fmt(n)+" kg");
+     const bar=add(row,"div","bar"),fill=add(bar,"i");if(prior&&old>0&&change){const m=add(bar,"b");m.style.left="calc("+100*old/cap+"% - 1px)";}
+     const width=100*n/cap+"%";fill.style.width=animate&&!reduced?(displayed.get(key)||"0%"):width;next.set(key,width);
+     if(animate&&!reduced){requestAnimationFrame(()=>requestAnimationFrame(()=>{fill.style.width=width;}));}
+     add(row,"div","change "+(!prior||!change?"flat":change>0?"up":"down"),!prior?"起始":!old?"新加入　+"+fmt(n)+" kg":change?sign(change)+" kg":"用量持平");
+   }
+   const gone=Object.keys(before).filter(lot=>!(lot in lots));if(gone.length)add(box,"p","exits","退出　"+gone.map(l=>l+"（−"+fmt(before[l])+" kg）").join("、"));
+ }displayed=next;
 }
-scenes.forEach((s,i)=>{const o=add("option",el("scene"),s.label);o.value=i;});
-el("focus").onclick=()=>{focus=!focus;paint();};el("scene").onchange=switchScene;el("prev").onclick=()=>{halt();go(idx-1);};el("next").onclick=()=>{halt();go(idx+1);};
-el("scrub").oninput=e=>{halt();go(+e.target.value);};el("first").onclick=()=>{halt();go(events.findIndex(e=>e.mix.length));};
-el("last").onclick=()=>{halt();go(events.length-1);};
-el("plot").onclick=e=>{halt();const rect=e.currentTarget.getBoundingClientRect(),time=(e.clientX-rect.left-52)/Math.max(1,rect.width-65)*events.at(-1).ms;
-  go(events.reduce((best,x,j)=>Math.abs(x.ms-time)<Math.abs(events[best].ms-time)?j:best,0));};
-el("play").onclick=()=>{if(timer!==null){halt();return;}if(idx===events.length-1)go(0);text("play","Ⅱ 暂停");
-  timer=setInterval(()=>{go(idx+1);if(idx===events.length-1)halt();},Math.min(900,Math.max(220,10000/events.length)));};
-switchScene();new ResizeObserver(draw).observe(el("plot"));document.addEventListener("visibilitychange",()=>{if(document.hidden)halt();});
+function conclusion(t){
+ if(t.status==="OPTIMAL"||t.status==="OPTIMAL_EXACT"||t.status==="STRICT_WITNESS_AT_GLOBAL_LOWER_BOUND")return scene.mode==="feasible_only"?"本轮已确认可行。":"本轮已证明最优。";
+ if(t.status==="OPTIMAL_TOLERANCE")return "本轮达到设置的最优性容差。";
+ if(t.status.includes("ERROR"))return "本轮计算或复核发生异常。";
+ if(t.status.includes("INFEASIBLE"))return "原条件下已证无解。";
+ return "本轮限时结束，最优值仍待证明。";
+}
+function paint(animate){
+ const t=scene.trace,log=el("mode").value==="log",e=raw[frames[idx]],prev=idx?raw[frames[idx-1]]:null,max=t.direction==="max",u=t.unit;
+ const end=idx===frames.length-1,terminal=raw.at(-1);
+ set("metric",max?"当前可配产量":"当前可行目标值");set("best",fmt(e.best));set("unit",u);
+ set("step",(log?"事件 ":"配方 ")+(idx+1)+" / "+frames.length);set("clock",(idx+1)+" / "+frames.length);
+ const diff=prev&&Number.isFinite(e.best)&&Number.isFinite(prev.best)?e.best-prev.best:null;
+ set("delta",diff===null?(e.mix.length?"本次回放的起始配方":"等待首个候选"):diff===0?"与上一步目标值持平":"较上一个展示步骤　"+sign(diff)+" "+u);
+ if(!log&&idx>1){const gain=e.best-raw[frames[0]].best;el("delta").append("　·　累计 "+sign(gain)+" "+u);}
+ set("bound",(max?"当时上界 ":"当时下界 ")+fmt(e.bound)+" "+u);set("elapsed","求解 "+(e.ms/1000).toFixed(2)+" s");
+ set("axis",log?"横轴为实际求解时间 · 绿线为可行值，虚线为理论界限":"横轴为所选配方步骤 · 绿线为实际目标值");
+ showMix(e.mix,prev?.mix,animate);
+ let note=prev?"增减量与上一个展示步骤相比，条形标记表示上一步用量。":"条形长度表示各批实际投料重量。";
+ if(!log&&e.kind==="start"&&e.mix.length&&max)note="沿用已找到的单套配方，继续优化两套或更多套的总产量。";
+ if(log)note=({start:"开始计算，读取库存和生产约束。",model:"整数模型已建立。",candidate:"HiGHS 找到更好的可行候选。",bound:"求解器更新了目标的理论界限。",finish:conclusion(t)})[e.kind]||note;
+ if(end&&!log)note=conclusion(t)+" 最终"+(max?"上界 ":"下界 ")+fmt(terminal.bound)+" "+u+"。"+(e.ms!==terminal.ms?" 完成复核于 "+(terminal.ms/1000).toFixed(2)+" s。":"");
+ set("note",note);set("countNote",log?"记录模型建立、候选改进、界限与最终状态":"本次共记录 "+recipes.length+" 个配方状态，当前展示 "+frames.length+" 个。");
+ const mdl=t.model;set("model",mdl.constraints?fmt(mdl.constraints)+" 条约束 · "+fmt(mdl.integer_variables)+" 个整数变量":"");
+ el("prev").disabled=idx===0;el("next").disabled=end;el("play").disabled=frames.length<2;el("scrub").value=idx;plot();
+}
+scenes.forEach((s,i)=>{add(el("scene"),"option","",s.label).value=i;});
+el("scene").onchange=selectScene;el("mode").onchange=selectMode;el("play").onclick=()=>timer===null?play():halt();
+el("speed").onchange=()=>{if(timer!==null)play();};el("prev").onclick=()=>{halt();jump(idx-1,false);};el("next").onclick=()=>{halt();jump(idx+1,true);};
+el("scrub").oninput=e=>{halt();jump(+e.target.value,false);};el("plot").onclick=e=>{const rect=e.currentTarget.getBoundingClientRect(),fraction=Math.max(0,Math.min(1,(e.clientX-rect.left-46)/Math.max(1,rect.width-56)));
+ halt();jump(el("mode").value==="log"?frames.reduce((best,n,j)=>Math.abs(raw[n].ms-fraction*raw.at(-1).ms)<Math.abs(raw[frames[best]].ms-fraction*raw.at(-1).ms)?j:best,0):Math.round(fraction*(frames.length-1)),false);};
+// Open on the richest observed trajectory when a report offers a long replay.
+const lengths=scenes.map(s=>candidateIndices(s.trace.events,s.trace.direction).length);
+if(Math.max(...lengths)>=16)el("scene").value=lengths.indexOf(Math.max(...lengths));
+selectScene();
+if(!reduced&&frames.length>1){
+ let auto;
+ const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();auto=setTimeout(()=>{if(!document.hidden)play();},900);}
+ });
+ observer.observe(el("best"));
+ for(const kind of ["pointerdown","keydown"])document.addEventListener(kind,()=>{observer.disconnect();clearTimeout(auto);},{once:true});
+}
+new ResizeObserver(plot).observe(el("plot"));document.addEventListener("visibilitychange",()=>{if(document.hidden)halt();});
 </script></body></html>

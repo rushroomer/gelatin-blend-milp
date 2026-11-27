@@ -10,6 +10,7 @@ import math
 import os
 import sys
 from html import escape
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Dict, List, Optional, Tuple
 from zipfile import BadZipFile
@@ -820,6 +821,9 @@ if cur_step != 2 and requested_step is not None and requested_step != cur_step:
     _go_to_step(requested_step)
 
 if cur_step == 1:
+    archived_replay = Path(ROOT_DIR, "演示交付", "求解过程交互回放.html")
+    if archived_replay.is_file() and st.toggle("观看样例库存的 16 步配方演进", key="preview_evolution"):
+        st.iframe(archived_replay.read_text(encoding="utf8"), height="content", alt="样例库存的历史求解回放")
     _render_upload(pool)
     if pool:
         if st.button("下一步 · 填写配料要求", key="open_conditions", type="primary"):

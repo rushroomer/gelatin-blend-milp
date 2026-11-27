@@ -18,6 +18,10 @@ def check_demo(inventory_path: Path) -> None:
     with patch("streamlit.testing.v1.local_script_runner.asyncio.new_event_loop", side_effect=asyncio.BaseEventLoop):
         page = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
         assert not page.exception and page.button(key="jump_step_2").proto.disabled
+        if (ROOT / "演示交付" / "求解过程交互回放.html").is_file():
+            page.toggle(key="preview_evolution").set_value(True).run()
+            assert any("全部配方" in frame.proto.srcdoc for frame in page.get("iframe"))
+            page.toggle(key="preview_evolution").set_value(False).run()
         page.file_uploader[0].set_value((
             inventory_path.name,
             inventory_path.read_bytes(),
