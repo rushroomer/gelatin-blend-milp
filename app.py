@@ -37,7 +37,7 @@ from src.data_loader import (
     load_inventory_pool,
 )
 from src.agent_tools import SELECT, make_solve_call, solve_call
-from src.capacity_view import render_capacity
+from src.capacity_view import capacity_input, render_capacity_limits, render_capacity_review, render_capacity_result
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
@@ -318,38 +318,28 @@ def _render_agent_result(report: OptimizationReport) -> None:
             st.download_button("下载当前候选的后驱调用 JSON", json.dumps(selection, ensure_ascii=False, indent=2),
                                "blend-selection.json", "application/json", on_click="ignore")
 
-def _apply_request_settings(req: BlendRequest) -> None:
-    st.session_state["base_req_dict"] = req.to_dict()
+ORDER_MODE = "按订单重量配料"
+CAPACITY_MODE = "测算库存可配量"
+SELECTION_FIELDS = ("min_batches", "max_batches", "max_weight_spread_kg", "demo_share_max", "min_use_kg", "max_split_bags")
+BAG_EXAMPLE_FIELDS = ("max_batches", "max_split_bags", "min_use_kg", "locked_batches")
+
+
+def _apply_request_settings(req: BlendRequest, options=()) -> None:
+    state = st.session_state
+    state["base_req_dict"] = req.to_dict()
     for field, value in req.canonical_business_dict().items():
-        st.session_state[f"cfg_{field}"] = value
-    st.session_state["cfg_preferred_strategies"] = req.preferred_strategies or [req.preferred_strategy]
-    enabled = ["target_weight_kg", "weight_overflow_kg", "bloom", "visc", "max_batches", "max_split_bags", "min_use_kg", "min_split_kg"]
-    if req.max_weight_spread_kg is not None:
-        enabled.append("max_weight_spread_kg")
-    else:
-        st.session_state["cfg_max_weight_spread_kg"] = 500
-    if req.demo_share_max < 100:
-        enabled.append("demo_share_max")
-    else:
-        st.session_state["cfg_demo_share_max"] = 20.0
-    if req.min_batches > 1:
-        enabled.append("min_batches")
-    else:
-        st.session_state["cfg_min_batches"] = 2
-    enabled.extend(key for key in OPTIONAL_QUALITY if key not in enabled)
-    enabled = [key for key in enabled if key not in req.disabled_quality]
-    for key in ("locked_batches", "excluded_batches", "allowed_sources", "use_calibration", "allow_tail_full_clear"):
-        if getattr(req, key):
-            enabled.append(key)
-    st.session_state["enabled_options"] = enabled + list(st.session_state["cfg_preferred_strategies"])
-    st.session_state["manual_lock_text"] = ""
+        state[f"cfg_{field}"] = value
+    if req.max_weight_spread_kg is None:
+        state["cfg_max_weight_spread_kg"] = 500
+    state["cfg_preferred_strategies"] = req.preferred_strategies or [req.preferred_strategy]
+    state["enabled_options"] = list(options) + [k for k in state["cfg_preferred_strategies"] if k != "feasible_only"]
+    state["manual_lock_text"] = ""
 
 
 def _apply_capacity_example():
-    _apply_request_settings(narrow_capacity_order())
-    state = st.session_state
-    state["enabled_options"] = [k for k in state["enabled_options"] if k not in {"target_weight_kg","weight_overflow_kg","feasible_only"}]
-    state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[], capacity_runs=None, capacity_min=1, capacity_max=1000)
+    _apply_request_settings(narrow_capacity_order(), ("bloom", "visc", *SELECTION_FIELDS))
+    st.session_state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[],
+                            cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=1000)
 
 
 def _show_relaxations(report):
@@ -382,7 +372,8 @@ def _show_relaxations(report):
 
 def _empty_order():
     _apply_request_settings(apply_spec_defaults({"spec": "220BL"}))
-    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None,
+    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, task_mode=ORDER_MODE,
+                            cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None, capacity_result=None,
                             cfg_preferred_strategy="feasible_only", cfg_preferred_strategies=[])
 
 
@@ -515,7 +506,7 @@ def _number_and_slider(panel, label: str, field: str, low, slider_high, step, *,
 
 
 GROUPS = {
-    "投料与主指标": {"target_weight_kg": "目标投料量 (kg)", "weight_overflow_kg": "允许多投 (kg)", "bloom": "冻力 (g)", "visc": "勃氏粘度 (mPa·s)"},
+    "投料与主指标": {"weight_overflow_kg": "允许多投 (kg)", "bloom": "冻力 (g)", "visc": "勃氏粘度 (mPa·s)"},
     "质量指标": {"bloom_spread": "批间冻力极差", "trans_450": "450 nm 透光率下限 (%)", "trans_620": "620 nm 透光率下限 (%)", "color": "色泽上限", "moisture": "水分上限 (%)", "black": "黑点上限", "fiber": "纤维上限", "ph": "pH 范围", "cond": "电导率上限", "visc_drop": "粘度降上限 (%)"},
     "批次与作业": {"min_batches": "至少使用批次", "max_weight_spread_kg": "批间投料量差上限 (kg)", "demo_share_max": "演示批次合计占比上限 (%)", "max_batches": "最多使用批次", "max_split_bags": "最多拆袋数", "min_use_kg": "单批起配量 (kg)", "min_split_kg": "最小拆取和留存 (kg)", "locked_batches": "必选批次", "excluded_batches": "禁用批次", "allowed_sources": "允许皮种", "use_calibration": "启用皮种校准", "allow_tail_full_clear": "允许尾料整批清仓"},
     "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k != "feasible_only"},
@@ -524,7 +515,7 @@ NUMERIC_FIELDS = {
     "min_batches": ("min_batches", 1, 40, 1),
     "max_weight_spread_kg": ("max_weight_spread_kg", 0, 5000, 1),
     "demo_share_max": ("demo_share_max", 0., 100., 1.),
-    "target_weight_kg": ("target_weight_kg", 1, 20000, 1), "weight_overflow_kg": ("weight_overflow_kg", 0, 500, 1),
+    "weight_overflow_kg": ("weight_overflow_kg", 0, 500, 1),
     "max_batches": ("max_batches", 1, 40, 1), "max_split_bags": ("max_split_bags", 0, 40, 1),
     "min_use_kg": ("min_use_kg", 0, 5000, 1), "min_split_kg": ("min_split_kg", 1, 200, 1),
     "bloom_spread": ("bloom_spread_max", 0., 350., .1), "cond": ("cond_max", 0., 200., 1.),
@@ -538,8 +529,6 @@ def _toggle_option(key):
     enabled = list(state["enabled_options"])
     if key in enabled:
         enabled.remove(key)
-        if key == "target_weight_kg":
-            state["cfg_target_weight_kg"] = None
         dependent = f"min_{key}_error"
         if dependent in enabled:
             enabled.remove(dependent)
@@ -591,33 +580,59 @@ def _metric_editor(metric, label):
     st.caption(f"实际范围 {lo:g}–{hi:g} · 目标 {target:g}")
 
 
-def _render_options(pool):
+OPTION_HELP = {
+    "weight_overflow_kg": "在订单重量之上，最多允许多投多少公斤。",
+    "bloom": "成品凝胶的强度。填写可接受的冻力范围。",
+    "visc": "成品胶液的黏稠程度。填写可接受的粘度范围。",
+    "bloom_spread": "入选批次中，最高与最低冻力允许相差多少。",
+    "trans_450": "成品在 450 nm 波长下至少要透过多少比例的光。",
+    "trans_620": "成品在 620 nm 波长下至少要透过多少比例的光。",
+    "color": "成品可接受的最高色泽读数。",
+    "moisture": "成品中水分所占的最高比例。",
+    "black": "成品可接受的最高黑点检测值。",
+    "fiber": "成品可接受的最高纤维检测值。",
+    "ph": "成品酸碱度允许的最低值和最高值。",
+    "cond": "成品溶液的电导率最多可以达到多少。",
+    "visc_drop": "成品粘度允许下降的最大百分比。",
+    "min_batches": "每套配方至少要用几个不同的半成品批号。",
+    "max_weight_spread_kg": "每套配方里，投得最多和最少的两个批次最多能差多少公斤。",
+    "demo_share_max": "带演示标记的库存，合计最多占每套投料的多少。填 0 可排除演示料。",
+    "max_batches": "每套配方最多可以用几个不同的半成品批号。",
+    "max_split_bags": "每套配方里，最多允许从几只库存袋中只取一部分。",
+    "min_use_kg": "选中一个批次后，至少要从这个批次取多少公斤。",
+    "min_split_kg": "一只袋只取部分时，取出的量和袋内剩余量各自至少要有多少公斤。",
+    "locked_batches": "指定每套配方都要使用的批号。",
+    "excluded_batches": "指定本次配料要避开的批号。",
+    "allowed_sources": "限定可用的原料皮种，例如酸法牛皮。",
+    "use_calibration": "按皮种系数修正冻力和粘度，再预测混合后的指标。",
+    "allow_tail_full_clear": "某批剩余库存低于单批起配量时，允许一次用完。",
+    **{k: v[1] for k, v in STRATEGY_PROFILES.items()},
+}
+
+
+def _render_target():
+    st.markdown("**订单投料量**")
+    st.caption("填写这张订单计划投入的总重量，也可以选择常用重量。")
+    _number_and_slider(st, "目标投料量 (kg)", "target_weight_kg", 1, 20000, 1)
+    for col, tons in zip(st.columns(5), (1, 3, 5, 8, 10)):
+        col.button(f"{tons} 吨", key=f"weight_preset_{tons}", on_click=st.session_state.update,
+                   args=({"cfg_target_weight_kg": tons * 1000},), width="stretch")
+
+
+def _render_options(pool, capacity_mode):
     state = st.session_state
-    left,right = st.columns([1,2])
-    with left.container(border=True):
-        category = st.radio("参数分类", list(GROUPS), key="option_category")
-        for key,label in GROUPS[category].items():
+    categories = [k for k in GROUPS if k != "优化策略" or not capacity_mode]
+    category = st.radio("配料条件", categories, horizontal=True, key="option_category")
+    choices = {k: v for k, v in GROUPS[category].items() if not capacity_mode or k != "weight_overflow_kg"}
+    left, right = st.columns(2)
+    for i, (key, label) in enumerate(choices.items()):
+        with (left if i % 2 == 0 else right).container(border=True):
             active = key in state["enabled_options"]
-            st.button(("✓ " if active else "＋ ")+label, key="add_"+key, width="stretch",
-                      on_click=_toggle_option, args=(key,))
-        if category == "优化策略":
-            with st.expander("历史领料记录"):
-                st.write("有可比原重的 4,044 个配方段中，3,204 段至少有一批用量等于原重。"
-                         "袋重明细可核对的 4,042 段中，3,740 段至少有一次用量恰好等于一只袋重。")
-                st.caption("据此提供「减少领后有余量的批次」和「减少领用件数」两项可选偏好。")
-    with right.container(border=True):
-        st.markdown("##### 已启用 · "+category)
-        enabled = [k for k in state["enabled_options"] if k in GROUPS[category]]
-        if not enabled:
-            st.caption("点击左侧选项启用。投料量必填，优化策略可选。")
-        for key in enabled:
-            label = GROUPS[category][key]
-            if key == "target_weight_kg":
-                st.caption("历史常用批量 · 按生产指令出现次数排序")
-                for col, tons in zip(st.columns(5), (10, 5, 1, 8, 3)):
-                    col.button(f"{tons} 吨", key=f"weight_preset_{tons}", on_click=state.update, args=({"cfg_target_weight_kg": tons * 1000},))
-            else:
-                st.button(label+"  ×", key="remove_"+key, on_click=_toggle_option,args=(key,))
+            st.button(("✓ " if active else "＋ ") + label, key=("remove_" if active else "add_") + key,
+                      on_click=_toggle_option, args=(key,), type="primary" if active else "secondary")
+            st.caption(OPTION_HELP[key])
+            if not active:
+                continue
             if key in NUMERIC_FIELDS:
                 field,low,high,step = NUMERIC_FIELDS[key]
                 if key in {"min_batches", "max_batches", "max_split_bags"}:
@@ -631,8 +646,7 @@ def _render_options(pool):
             elif key in ("allowed_sources","locked_batches","excluded_batches"):
                 choices = sorted({b.source if key=="allowed_sources" else b.batch_id for b in pool})
                 state["cfg_"+key] = st.multiselect(label,choices,default=[v for v in state["cfg_"+key] if v in choices])
-            elif key in STRATEGY_LABELS:
-                st.caption(STRATEGY_PROFILES[key][1])
+
 
 
 def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> BlendRequest:
@@ -800,9 +814,16 @@ _ensure_initialized()
 pool: List[BatchItem] = st.session_state.get("pool", [])
 
 cur_step = st.session_state["wizard_step"]
-ready = "target_weight_kg" in st.session_state["enabled_options"] and st.session_state["cfg_target_weight_kg"] is not None
-req = _build_current_request(pool) if pool and ready else None
-current_result = req is not None and st.session_state.get("last_req_sig") == req.to_dict()
+state = st.session_state
+capacity_mode = state["task_mode"] == CAPACITY_MODE
+ready = state["cfg_target_weight_kg"] is not None
+req = _build_current_request(pool, capacity=capacity_mode) if pool and (ready or capacity_mode) else None
+cap_call, cap_problem = capacity_input(pool, req) if pool and capacity_mode else (None, None)
+if capacity_mode:
+    saved_capacity = state.get("capacity_result")
+    current_result = bool(cap_call and saved_capacity and saved_capacity[0] == cap_call)
+else:
+    current_result = req is not None and state.get("last_req_sig") == req.to_dict()
 step_titles = ("上传库存 Excel", "填写配料要求", "算法求解", "结果展示")
 requested_step = None
 
@@ -810,7 +831,7 @@ for step, (column, title) in enumerate(zip(st.columns(4), step_titles), 1):
     if column.button(
         f"{step}. {title}",
         key=f"jump_step_{step}",
-        disabled=(step > 1 and not pool) or (step >= 3 and not ready) or (step == 4 and not current_result),
+        disabled=(step > 1 and not pool) or (step == 4 and not current_result),
         type="primary" if step == cur_step else "secondary",
         width="stretch",
     ):
@@ -830,15 +851,25 @@ if cur_step == 1:
             _go_to_step(2)
 elif cur_step == 2:
     st.subheader("填写配料要求")
-    st.caption("本演示由用户填写，后续可由 AI 将需求填入同一组参数和预定义策略。")
-    if pool:
-        if st.session_state["enabled_options"]:
-            st.button("清空已选要求", key="clear_requirements", on_click=_empty_order)
+    state["mode_picker"] = state["task_mode"]
+    def switch_task():
+        state["task_mode"] = state["mode_picker"]
+    st.radio("你想计算什么？", [ORDER_MODE, CAPACITY_MODE], horizontal=True, key="mode_picker", on_change=switch_task)
+    if capacity_mode:
+        st.write("比较两种生产安排能配出多少公斤：只做一套配方，或把同一份库存分给多套配方。")
         with st.container(border=True):
-            st.markdown("#### 选材对照 · 3,000 kg")
-            st.write("选 2–4 批，最重与最轻一批的投料差不超过 100 kg。保持同一组质量条件，分别比较少用皮种、少用批次和均匀投料。")
+            st.markdown("**生产安排**")
+            render_capacity_limits()
+        with st.expander("试用示例"):
+            st.caption("限定冻力和粘度，每套最多投 1,000 kg，看看同一份库存可以安排几套。")
+            st.button("套用窄区间产量示例", on_click=_apply_capacity_example, key="capacity_example")
+    else:
+        with st.container(border=True):
+            _render_target()
+        with st.expander("试用选材对照订单"):
+            st.caption("精确投入 3,000 kg，选 2–4 批，批间投料量最多相差 100 kg。比较少用皮种、少用批次和均匀投料。")
             if st.button("套用选材对照订单", key="demo_selection"):
-                _apply_request_settings(material_selection_order())
+                _apply_request_settings(material_selection_order(), ("bloom", "visc", *SELECTION_FIELDS))
                 st.rerun()
         with st.expander("其他示例 · 可行性与取料边界"):
             available = any(b.batch_id == DEMO_BATCH and sorted(b.bags)==[768,777] and not b.bag_mismatch for b in pool)
@@ -849,20 +880,36 @@ elif cur_step == 2:
                 example = example_request(code,weight,overflow)
                 column.write(description)
                 if column.button(f"套用{label}",key="demo_"+code,disabled=not available,width="stretch"):
-                    _apply_request_settings(example)
+                    fields = ["bloom", "visc", *BAG_EXAMPLE_FIELDS]
+                    if overflow:
+                        fields.append("weight_overflow_kg")
+                    _apply_request_settings(example, fields)
                     st.rerun()
-        _render_options(pool)
-        render_capacity(pool, _build_current_request(pool, capacity=True), _apply_capacity_example)
+    st.caption("按需添加质量和选材条件。带 ✓ 的选项会参与本次计算，再点一次可取消。")
+    _render_options(pool, capacity_mode)
+    if state["enabled_options"] or ready or capacity_mode:
+        st.button("重填订单", key="clear_requirements", on_click=_empty_order)
 
     if requested_step == 4 and not current_result:
         _go_to_step(3)
     if requested_step is not None and requested_step != cur_step:
         _go_to_step(requested_step)
 
-    if st.button("下一步 · 算法求解", key="review_conditions", type="primary", disabled=not ready):
+    if st.button("下一步 · 算法求解", key="review_conditions", type="primary"):
         _go_to_step(3)
 
 elif cur_step == 3:
+    if capacity_mode:
+        render_capacity_review(pool, req, cap_call, cap_problem, _go_to_step)
+        st.stop()
+    if req is None:
+        st.subheader("按订单重量配料")
+        st.info("还差订单重量。填写后即可开始计算。")
+        _render_target()
+        if st.button("改为测算库存可配量", key="choose_capacity"):
+            state["task_mode"] = CAPACITY_MODE
+            _go_to_step(2)
+        st.stop()
     st.subheader("算法求解")
     chosen_modes = req.preferred_strategies or [req.preferred_strategy]
     weight_high = req.target_weight_kg + req.weight_overflow_kg
@@ -897,13 +944,16 @@ elif cur_step == 3:
 else:
     if not current_result:
         _go_to_step(3 if pool else 1)
-    report = st.session_state["last_report"]
     bar1, bar2 = st.columns(2)
     if bar1.button("修改配料条件", key="edit_conditions", width="stretch"):
         _go_to_step(2)
     if bar2.button("重新计算", width="stretch"):
         _go_to_step(3)
 
+    if capacity_mode:
+        render_capacity_result(cap_call, saved_capacity[1])
+        st.stop()
+    report = st.session_state["last_report"]
     if report.is_strictly_feasible and report.solutions and not st.session_state.get("multi_plan_excel_bytes"):
         data = export_multi_plan_excel(req, pool, report, max_sheets=MAX_DEMO_PLANS)
         st.session_state["multi_plan_excel_bytes"] = data

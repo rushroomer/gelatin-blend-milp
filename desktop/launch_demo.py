@@ -55,12 +55,17 @@ def check_demo(inventory_path: Path) -> None:
         page.button(key="open_conditions").click().run()
         assert page.session_state["wizard_step"] == 2
         assert page.session_state["enabled_options"] == []
-        assert page.button(key="review_conditions").proto.disabled and page.button(key="jump_step_3").proto.disabled
-        page.button(key="add_target_weight_kg").click().run()
+        for category, count in (("质量指标", 10), ("批次与作业", 12)):
+            page.radio(key="option_category").set_value(category).run()
+            options = [button for button in page.button if str(button.key).startswith("add_")]
+            assert len(options) == count and all(button.label.startswith("＋") for button in options)
+            assert len(page.caption) >= count
+        assert not page.button(key="review_conditions").proto.disabled
+        page.button(key="review_conditions").click().run()
+        assert page.session_state["wizard_step"] == 3 and not page.exception
         assert page.number_input(key="number_target_weight_kg").value is None
         page.button(key="weight_preset_1").click().run()
-        assert page.number_input(key="number_target_weight_kg").value == 1000
-        page.button(key="review_conditions").click().run()
+        assert page.session_state["cfg_target_weight_kg"] == 1000
         page.button(key="start_solve").click().run()
         blank_req = page.session_state["last_req"]
         assert not blank_req.preferred_strategies and blank_req.preferred_strategy == "feasible_only"
@@ -138,11 +143,10 @@ def check_demo(inventory_path: Path) -> None:
             print(f"PASS {code}: {count} strict HiGHS solutions", flush=True)
         page.button(key="edit_conditions").click().run()
         page.button(key="clear_requirements").click().run()
-        assert not page.session_state["enabled_options"] and page.button(key="review_conditions").proto.disabled
+        assert not page.session_state["enabled_options"] and not page.button(key="review_conditions").proto.disabled
         assert len(page.session_state["pool"]) == 38
 
         page.radio(key="option_category").set_value("投料与主指标").run()
-        page.button(key="add_target_weight_kg").click().run()
         page.button(key="weight_preset_1").click().run()
         page.radio(key="option_category").set_value("批次与作业").run()
         for field, value in (("min_batches", 2), ("max_batches", 2),
