@@ -1,0 +1,235 @@
+"""Versioned JSON calls shared by the UI and the orchestration layer."""
+
+from dataclasses import fields
+import math
+
+from .data_loader import (
+    ALLOWED_REQUEST_FIELDS,
+    BlendRequest,
+    apply_spec_defaults,
+    compute_inventory_snapshot_hash,
+)
+from .milp_engine import (
+    DEFAULT_SOLVE_BUDGET_SECONDS,
+    OptimizationReport,
+    run_optimization_pipeline,
+)
+
+SOLVE = "blend_solve_v1"
+SELECT = "blend_select_v1"
+
+
+class ToolCallError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def make_solve_call(
+    order,
+    inventory_snapshot_hash,
+    max_solutions=10,
+    budget=DEFAULT_SOLVE_BUDGET_SECONDS,
+):
+    return {
+        "name": SOLVE,
+        "arguments": {
+            "inventory_snapshot_hash": inventory_snapshot_hash,
+            "order": order,
+            "max_solutions": max_solutions,
+            "solve_budget_seconds": budget,
+        },
+    }
+
+
+def _arguments(call, name, required, optional=()):
+    if (
+        not isinstance(call, dict)
+        or set(call) != {"name", "arguments"}
+        or call["name"] != name
+    ):
+        raise ToolCallError("INVALID_CALL", f"需要工具 {name} 和 arguments 对象")
+    args = call["arguments"]
+    if (
+        not isinstance(args, dict)
+        or not required <= args.keys()
+        or set(args) - required - set(optional)
+    ):
+        raise ToolCallError("INVALID_CALL", "调用参数缺失或包含未知字段")
+    return args
+
+
+def _match_snapshot(pool, args):
+    if args["inventory_snapshot_hash"] != compute_inventory_snapshot_hash(pool):
+        raise ToolCallError(
+            "STALE_INVENTORY", "库存快照与本次调用不一致，请根据最新库存重新确认订单"
+        )
+
+
+def solve_call(pool, call):
+    args = _arguments(
+        call,
+        SOLVE,
+        {"inventory_snapshot_hash", "order"},
+        ("max_solutions", "solve_budget_seconds"),
+    )
+    _match_snapshot(pool, args)
+    order = args["order"]
+    if (
+        not isinstance(order, dict)
+        or "target_weight_kg" not in order
+        or order["target_weight_kg"] is None
+    ):
+        raise ToolCallError(
+            "INVALID_CALL", "订单需要明确的整数目标重量 target_weight_kg"
+        )
+    if not set(order) <= ALLOWED_REQUEST_FIELDS:
+        raise ToolCallError("INVALID_CALL", "订单包含未知字段")
+    for key, value in order.items():
+        spec = ORDER_PROPERTIES[key]
+        if value is None and key == "max_weight_spread_kg":
+            continue
+        kind = "integer" if key == "max_weight_spread_kg" else spec["type"]
+        if type(value) not in JSON_TYPES[kind]:
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 类型错误")
+        if kind == "array" and not all(isinstance(v, str) and v.strip() for v in value):
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要非空字符串数组")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ToolCallError("INVALID_CALL", f"字段 {key} 需要有限数")
+    limit = args.get("max_solutions", 10)
+    budget = args.get("solve_budget_seconds", DEFAULT_SOLVE_BUDGET_SECONDS)
+    if type(limit) is not int or not 1 <= limit <= 10:
+        raise ToolCallError("INVALID_CALL", "max_solutions 必须为 1–10 的整数")
+    if (
+        type(budget) not in (int, float)
+        or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
+    ):
+        raise ToolCallError("INVALID_CALL", "solve_budget_seconds 必须在 0–20 秒内")
+    return run_optimization_pipeline(
+        pool,
+        apply_spec_defaults(order),
+        max_solutions=limit,
+        solve_budget_seconds=budget,
+    )
+
+
+def execute_tool(call, pool, *, report=None):
+    """Caller supplies trusted inventory and a previously stored report, never agent-supplied results."""
+    try:
+        if isinstance(call, dict) and call.get("name") == SOLVE:
+            return solve_call(pool, call).to_agent_dict()
+        args = _arguments(
+            call, SELECT, {"request_id", "inventory_snapshot_hash", "solution_id"}
+        )
+        if any(not isinstance(value, str) or not value for value in args.values()):
+            raise ToolCallError("INVALID_CALL", "方案选择需要三个非空 ID")
+        _match_snapshot(pool, args)
+        saved = (
+            report.to_agent_dict() if isinstance(report, OptimizationReport) else report
+        )
+        if (
+            not isinstance(saved, dict)
+            or saved.get("pipeline_status") != "STRICT_FEASIBLE"
+        ):
+            raise ToolCallError("NO_STRICT_REPORT", "需要调用方保存的严格可行报告")
+        if any(
+            saved.get(key) != args[key]
+            for key in ("inventory_snapshot_hash", "request_id")
+        ):
+            raise ToolCallError(
+                "SELECTION_MISMATCH", "订单或库存版本与保存的报告不一致"
+            )
+        solution = next(
+            (
+                s
+                for s in saved["solutions"]
+                if s["solution_id"] == args["solution_id"] and s["is_feasible_strict"]
+            ),
+            None,
+        )
+        if solution is None:
+            raise ToolCallError("SELECTION_MISMATCH", "该次计算没有对应的严格候选")
+        return {
+            "schema_version": saved["schema_version"],
+            "request_id": saved["request_id"],
+            "inventory_snapshot_hash": saved["inventory_snapshot_hash"],
+            "solution": solution,
+        }
+    except ToolCallError as exc:
+        return {"error": {"code": exc.code, "message": str(exc)}}
+
+
+def _order_properties():
+    defaults = BlendRequest()
+    mapping = {
+        int: "integer",
+        float: "number",
+        str: "string",
+        bool: "boolean",
+        list: "array",
+    }
+    properties = {}
+    for f in fields(defaults):
+        if f.name not in ALLOWED_REQUEST_FIELDS:
+            continue
+        if f.name == "max_weight_spread_kg":
+            properties[f.name] = {"type": ["integer", "null"], "minimum": 0}
+        else:
+            kind = mapping[type(getattr(defaults, f.name))]
+            properties[f.name] = {"type": kind}
+            if kind == "array":
+                properties[f.name]["items"] = {"type": "string"}
+    return properties
+
+
+JSON_TYPES = {
+    "string": (str,),
+    "integer": (int,),
+    "number": (float, int),
+    "boolean": (bool,),
+    "array": (list,),
+}
+ORDER_PROPERTIES = _order_properties()
+
+
+def tool_definitions():
+    def description(name, text, props, required):
+        return {
+            "name": name,
+            "description": text,
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                "required": required,
+                "additionalProperties": False,
+            },
+        }
+
+    ident = {"type": "string", "minLength": 1}
+    order = {
+        "type": "object",
+        "properties": ORDER_PROPERTIES,
+        "required": ["target_weight_kg"],
+        "additionalProperties": False,
+    }
+    return [
+        description(
+            SOLVE,
+            "根据绑定库存求解订单",
+            {
+                "inventory_snapshot_hash": ident,
+                "order": order,
+                "max_solutions": {"type": "integer", "minimum": 1, "maximum": 10},
+                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
+            },
+            ["inventory_snapshot_hash", "order"],
+        ),
+        description(
+            SELECT,
+            "读取已保存的严格候选供复核",
+            dict.fromkeys(
+                ["request_id", "inventory_snapshot_hash", "solution_id"], ident
+            ),
+            ["request_id", "inventory_snapshot_hash", "solution_id"],
+        ),
+    ]

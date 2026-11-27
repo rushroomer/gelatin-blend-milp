@@ -1,0 +1,35 @@
+# 明胶配方 MILP 工具
+
+本项目从库存与订单计算候选配方，返回各批投料、预测质量、目标值及签发门禁。前驱负责确认订单和选择库存，后驱负责读取已选方案、组织复核。工具通过本地 Python 调用，不执行扣库。
+
+## 接手运行
+
+使用 Python 3.13，在仓库根目录运行以下 PowerShell 命令。测试库存由固定种子生成，不需要现场数据。
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python tests_blend_pressure.py --count 0 --sample sample.xlsx
+.\.venv\Scripts\python -m streamlit run app.py
+```
+
+上传 sample.xlsx，启用目标投料量，填写 1,000 kg，点击计算。合成库存全部标有演示标记，试用时允许使用演示料。另一种入口是使用已授权的现场库存，自行设置允许皮种、批数和批间重量差。订单可在「查看算法实际输入」下载为工具调用 JSON，结果页可下载完整响应以及当前所选方案的后驱调用。
+
+## 协作位置
+
+| 责任 | 文件 | 复核方式 |
+| --- | --- | --- |
+| 前驱接口 | src/agent_tools.py、blend_tool.py | 从 tool_definitions() 获取当前输入 schema，在本地解析库存并绑定快照 |
+| 求解 | src/data_loader.py、src/milp_engine.py | 检查输入来源、硬约束、最优性依据、超时与诊断状态 |
+| 界面、Excel 与后驱 | app.py、src/excel_io.py、src/recipe_charts.py | 比较同一个 request_id、solution_id 和各库位实投量 |
+| 回归 | tests_agent_handoff.py、tests_blend_pressure.py | 网页请求重放、Excel 实单、独立小实例枚举和规模压力测试 |
+
+在功能分支修改后发 pull request。涉及调用字段、单位或状态的更改需要同时更新实现、接口说明和对应回归。历史业务输入各自在授权环境保存；合作者可用上面的合成库存复现工程测试。
+
+```powershell
+.\.venv\Scripts\python tests_agent_handoff.py
+.\.venv\Scripts\python tests_blend_pressure.py --count 80 --seed 20261127
+.\.venv\Scripts\python tests_blend_pressure.py --count 0 --sizes 120 500 1000 2000 --many-bags 500 1000
+```
+
+工具调用、失败分支及可复制的示例见 [前后驱接口](AGENT_INTERFACE.md)。本次历史、随机和规模测试的范围及结果见 [可靠性复核](PRESSURE_RESULTS.md)。

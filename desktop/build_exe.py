@@ -1,0 +1,118 @@
+"""Build the single-file Windows demo from the project's Python environment."""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+from openpyxl import load_workbook
+
+PROJECT = Path(__file__).resolve().parents[1]
+DESKTOP = PROJECT / "desktop"
+BASE_PYTHON = Path(sys.base_prefix)
+SAVED = PROJECT / "配方智能体demo"
+STDLIB_DLLS = (
+    "python.exe", "pythonw.exe", "python313.dll", "python3.dll", "vcruntime140.dll",
+    "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll", "LICENSE_PYTHON.txt",
+)
+BASE_DEPENDENCIES = (
+    "libssl-3-x64.dll", "libcrypto-3-x64.dll", "liblzma.dll", "libbz2.dll",
+    "libmpdec-4.dll", "libexpat.dll", "expat.dll", "sqlite3.dll", "ffi.dll",
+    "ffi-8.dll", "ffi-7.dll", "zlib.dll", "libzstd.dll", "zstd.dll",
+)
+BASE_SKIP = {"site-packages", "test", "tests", "tkinter", "idlelib", "turtledemo", "ensurepip", "__pycache__"}
+PACKAGES_SKIP = {"scipy", "scipy.libs", "pip", "tests", "__pycache__"}
+
+
+def add_tree(bundle: ZipFile, source: Path, target: str, excluded: set[str]) -> None:
+    for folder, dirs, files in os.walk(source):
+        dirs[:] = sorted(d for d in dirs if d not in excluded and not d.startswith(("scipy-", "pip-")))
+        for name in sorted(files):
+            if name.endswith((".pyc", ".pdb")):
+                continue
+            item = Path(folder, name)
+            bundle.write(item, f"{target}/{item.relative_to(source).as_posix()}")
+
+
+def write_source_archive(destination: Path, inventory_sample: Path) -> None:
+    # Explicit release inputs keep local outputs, customer documents and caches out.
+    files = [PROJECT / name for name in (
+        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py",
+        "blend_tool.py", "history_windows.py", "README.md", "requirements.txt",
+        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md",
+        "演示用半成品库存表.xlsx", ".streamlit/config.toml",
+    )]
+    for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
+                            ("demo_data", "*.xlsx"), ("solver_wheels", "*.whl")):
+        files.extend(sorted((PROJECT / folder).glob(pattern)))
+    with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+        for path in files:
+            method = ZIP_STORED if path.suffix in {".whl", ".xlsx"} else ZIP_DEFLATED
+            archive.write(path, path.relative_to(PROJECT), compress_type=method)
+        archive.write(inventory_sample, "配方智能体demo/" + inventory_sample.name, compress_type=ZIP_STORED)
+
+
+def main() -> None:
+    if sys.version_info[:2] != (3, 13) or sys.maxsize <= 2**32:
+        raise RuntimeError("Build with the Windows x64 Python 3.13 project environment.")
+    framework = Path(os.environ["WINDIR"], "Microsoft.NET", "Framework64", "v4.0.30319")
+    SAVED.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="factory_exe_build_", dir=PROJECT, ignore_cleanup_errors=True) as scratch:
+        temp = Path(scratch)
+        payload = temp / "factory-demo.zip"
+        with ZipFile(payload, "w", ZIP_DEFLATED, compresslevel=5) as bundle:
+            for name in STDLIB_DLLS:
+                bundle.write(BASE_PYTHON / name, "python/" + name)
+            for name in BASE_DEPENDENCIES:
+                path = BASE_PYTHON / "Library" / "bin" / name
+                if path.exists():
+                    bundle.write(path, "python/" + name)
+            add_tree(bundle, BASE_PYTHON / "Lib", "python/Lib", BASE_SKIP)
+            add_tree(bundle, BASE_PYTHON / "DLLs", "python/DLLs", {"__pycache__"})
+            add_tree(bundle, Path(sys.prefix, "Lib", "site-packages"), "python/Lib/site-packages", PACKAGES_SKIP)
+            bundle.write(PROJECT / "app.py", "app.py")
+            for path in sorted((PROJECT / "src").glob("*.py")):
+                bundle.write(path, f"src/{path.name}")
+            bundle.write(PROJECT / ".streamlit" / "config.toml", ".streamlit/config.toml")
+            bundle.write(DESKTOP / "launch_demo.py", "launch_demo.py")
+        with payload.open("rb") as source:
+            build_id = hashlib.file_digest(source, "sha256").hexdigest()[:20]
+        version = temp / "BuildVersion.cs"
+        version.write_text(f'internal static class BuildVersion {{ internal const string Id = "{build_id}"; }}', encoding="ascii")
+        exe = temp / "明胶配方演示.exe"
+        subprocess.run([
+            str(framework / "csc.exe"), "/nologo", "/target:winexe", "/platform:x64",
+            "/optimize+", "/codepage:65001", "/r:System.Windows.Forms.dll",
+            "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
+            f"/out:{exe}", f"/resource:{payload},factory-demo.zip", str(DESKTOP / "Launcher.cs"), str(version),
+        ], check=True)
+        workbook_path = PROJECT / "演示用半成品库存表.xlsx"
+        workbook = load_workbook(workbook_path, read_only=True)
+        try:
+            if len(workbook.worksheets) != 1:
+                raise ValueError("发布样表应只包含第一张半成品库存工作表")
+        finally:
+            workbook.close()
+        sample = temp / workbook_path.name
+        shutil.copyfile(workbook_path, sample)
+        exe_archive = temp / "配方智能体demo.zip"
+        source_archive = temp / "工厂配方验收包.zip"
+        with ZipFile(exe_archive, "w", ZIP_STORED) as output:
+            output.write(exe, exe.name)
+            output.write(sample, sample.name)
+        write_source_archive(source_archive, sample)
+        for bundle in (exe_archive, source_archive):
+            with ZipFile(bundle) as archive:
+                damaged = archive.testzip()
+                if damaged is not None:
+                    raise RuntimeError(f"Archive verification failed: {damaged}")
+        for artifact, folder in ((exe, SAVED), (sample, SAVED), (source_archive, PROJECT), (exe_archive, PROJECT)):
+            artifact.replace(folder / artifact.name)
+        print(f"{exe.name}: {(SAVED / exe.name).stat().st_size:,} bytes; build {build_id}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
