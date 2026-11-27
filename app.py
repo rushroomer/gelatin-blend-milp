@@ -41,7 +41,7 @@ from src.capacity_view import capacity_input, render_capacity_limits, render_cap
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
-from src.recipe_charts import quality_map
+from src.recipe_charts import batch_comparison_html, quality_map
 from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order, narrow_capacity_order
 from src.milp_engine import STRATEGY_PROFILES, OptimizationReport, RecipeSolution
 
@@ -742,16 +742,19 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
                           margin=dict(l=30, r=66, t=18, b=46))
     st.plotly_chart(fig_bar, width="stretch", key="recipe_amount_chart")
 
-    st.markdown("#### 冻力与粘度 · 配方预测")
-    has_window = any(metric not in req.disabled_quality for metric in ("bloom", "visc"))
-    focus = False
-    if has_window:
-        view = st.radio("质量图视野", ["目标区间", "全库存"], horizontal=True, key="quality_map_view")
-        focus = view == "目标区间"
-    basis = "按皮种系数校准的指标值" if req.use_calibration else "库存检验值"
-    st.caption(f"原料坐标采用{basis}。配方预测为按投料重量加权的结果。"
-               + ("当前仅放大已启用的目标轴，可切换「全库存」查看全部批次。" if focus else ""))
-    st.plotly_chart(quality_map(pool, req, sol, focus=focus), width="stretch", key="recipe_quality_chart")
+    st.markdown("#### 入选半成品与订单目标")
+    view = st.radio("查看质量指标", ["逐批对照", "全库存分布"], horizontal=True,
+                    label_visibility="collapsed", key="quality_map_view")
+    if view == "逐批对照":
+        basis = "各批指标已按皮种系数校准。" if req.use_calibration else ""
+        has_target = any(key not in req.disabled_quality for key in ("bloom", "visc"))
+        legend = "绿色竖线是目标，绿带是成品允许范围。" if has_target else ""
+        st.caption(f"圆点代表各批半成品，菱形代表按投料重量加权后的成品。{legend}{basis}")
+        st.html(batch_comparison_html(req, sol))
+    else:
+        basis = "按皮种系数校准的指标值" if req.use_calibration else "库存检验值"
+        st.caption(f"每个原料点代表一条库存记录，坐标采用{basis}。菱形表示各批按投料重量加权后的成品预测。")
+        st.plotly_chart(quality_map(pool, req, sol), width="stretch", key="recipe_quality_chart")
 
     st.markdown("#### 入选批次的重量占比")
     fig_pie = go.Figure(go.Pie(labels=labels, values=amounts, hole=0.60, sort=False,

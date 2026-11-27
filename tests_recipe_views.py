@@ -10,7 +10,7 @@ from src.data_loader import load_inventory_pool
 from src.demo_examples import demo_order
 from src.excel_io import export_multi_plan_excel, export_result_excel
 from src.milp_engine import run_optimization_pipeline
-from src.recipe_charts import quality_map
+from src.recipe_charts import batch_comparison_html, quality_map
 
 
 class RecipeViews(unittest.TestCase):
@@ -41,6 +41,22 @@ class RecipeViews(unittest.TestCase):
         self.assertFalse(any(trace.name == "订单目标" for trace in one_axis.data))
         no_window = quality_map(self.pool, replace(req, disabled_quality=["bloom", "visc"]), sol, focus=True)
         self.assertFalse(no_window.layout.shapes)
+
+    def test_batch_comparison_shows_individual_deviations_and_weighted_mix(self):
+        item = self.sol.items[0]
+        first = replace(item, used_kg=250, bloom=200, viscosity=2.7, storage_unit_id="A")
+        second = replace(item, used_kg=750, bloom=240, viscosity=2.9, storage_unit_id="B")
+        sol = replace(self.sol, items=[first, second], total_kg=1000)
+        req = replace(self.req, bloom_min=229.99, bloom_target=230, bloom_max=230.01,
+                      visc_min=2.849, visc_target=2.85, visc_max=2.851)
+        page = batch_comparison_html(req, sol)
+        for text in ("250 kg · 25.0% · A", "750 kg · 75.0% · B", "低 30", "高 10",
+                     "低 0.15", "高 0.05", "229.99–230.01", "<b>230</b>", "<b>2.85</b>"):
+            self.assertIn(text, page)
+        self.assertEqual(page.count("与目标相同"), 2)
+        no_targets = batch_comparison_html(replace(req, disabled_quality=["bloom", "visc"]), sol)
+        self.assertNotIn('class="bc-target"', no_targets)
+        self.assertEqual(no_targets.count("本单未设置目标"), 2)
 
     def test_excel_projections(self):
         audit = load_workbook(BytesIO(export_result_excel(self.req, self.pool, self.report)))

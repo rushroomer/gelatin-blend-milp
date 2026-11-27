@@ -68,6 +68,13 @@ def check_demo(inventory_path: Path) -> None:
         assert page.session_state["cfg_target_weight_kg"] == 1000
         page.button(key="start_solve").click().run()
         blank_req = page.session_state["last_req"]
+        comparison = next(widget.proto.body for widget in page.get("html") if 'class="bc-grid"' in widget.proto.body)
+        assert comparison.count("本单未设置目标") == 2
+        assert 'class="bc-target"' not in comparison
+        page.radio(key="quality_map_view").set_value("全库存分布").run()
+        assert any(trace.get("name") == "配方预测" for chart in page.get("plotly_chart")
+                   for trace in json.loads(chart.proto.spec)["data"])
+        page.radio(key="quality_map_view").set_value("逐批对照").run()
         assert not blank_req.preferred_strategies and blank_req.preferred_strategy == "feasible_only"
         assert len(blank_req.disabled_quality) == 12 and page.session_state["last_report"].is_strictly_feasible
         print("PASS empty initial requirements and weight-only feasibility", flush=True)
