@@ -49,3 +49,11 @@ py -3.13 -m venv .venv
 工具调用、失败分支及可复制的示例见 [前后驱接口](AGENT_INTERFACE.md)。本次历史、随机和规模测试的范围及结果见 [可靠性复核](PRESSURE_RESULTS.md)。
 
 Windows 发布时运行 `python desktop/build_exe.py`。构建同时更新桌面 EXE、源码验收包、项目方文件夹及对应 ZIP，并逐文件校验。
+
+## 历史订单回放
+
+本地具备历史台账时，运行以下命令重建订单 2204116 的库存、工具调用、七批替换试算和 MILP 输出。桌面和 Python 页面在库存页提供同一个试算入口。
+
+```powershell
+python historical_order_trial.py "半成品库存数据2019~2022.xlsx" "演示交付/历史订单试算"
+```

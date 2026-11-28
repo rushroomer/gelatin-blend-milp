@@ -119,6 +119,21 @@ def check_demo(inventory_path: Path) -> None:
         assert not report.solutions[0].qa_checks
         assert not any("入选半成品" in widget.proto.spec for widget in page.get("plotly_chart"))
         print("PASS weight-only order, two lots at 500 kg each",flush=True)
+        historical = ROOT / "演示交付" / "历史订单试算" / "历史订单2204116_工具调用.json"
+        if historical.is_file():
+            expected = json.loads(historical.read_text(encoding="utf-8"))
+            trial = AppTest.from_file(str(ROOT / "app.py"), default_timeout=45).run()
+            trial.button(key="load_historical_order").click().run()
+            assert trial.session_state["wizard_step"] == 2 and not trial.exception
+            trial.button(key="review_conditions").click().run()
+            assert json.loads(trial.json[0].value) == expected
+            trial.button(key="start_solve").click().run()
+            result = trial.session_state["last_report"]
+            assert not trial.exception and result.is_strictly_feasible
+            assert all(sol.total_kg == 10000 and min(sol.lot_weights_kg.values())>=500
+                       and all(item.source in expected["arguments"]["order"]["allowed_sources"] for item in sol.items)
+                       for sol in result.solutions)
+            print("PASS historical order, inventory snapshot, UI tool call and strict recipes",flush=True)
 
 
 if __name__ == "__main__":

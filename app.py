@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import List
 from zipfile import BadZipFile
@@ -161,6 +162,9 @@ def _render_agent_result(report: OptimizationReport) -> None:
 ORDER_MODE = "按订单重量配料"
 CAPACITY_MODE = "测算库存可配量"
 METRICS = {"bloom": ("冻力", "g"), "visc": ("粘度", "mPa·s")}
+TRIAL_DIR = Path(ROOT_DIR) / "演示交付" / "历史订单试算"
+TRIAL_STOCK = TRIAL_DIR / "历史订单2204116_候选库存.xlsx"
+TRIAL_CALL = TRIAL_DIR / "历史订单2204116_工具调用.json"
 BATCH_LIMITS = {
     "min_use_kg": ("每个批号最低投料（kg）", 0),
     "min_batches": ("最少使用几批", 1),
@@ -207,7 +211,7 @@ def _show_relaxations(report):
 
 def _empty_order():
     _load_spec("220BL")
-    st.session_state.update(cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE,
+    st.session_state.update(cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE, trial_metadata={},
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
                             cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
@@ -247,6 +251,26 @@ def _read_uploaded_inventory() -> None:
     )
 
 
+def _load_historical_order():
+    args = json.loads(TRIAL_CALL.read_text(encoding="utf-8"))["arguments"]
+    pool = load_inventory_pool(TRIAL_STOCK)
+    if compute_inventory_snapshot_hash(pool) != args["inventory_snapshot_hash"]:
+        st.session_state["inventory_upload_error"] = "历史样本与订单版本不一致，请重新解压演示包。"
+        return
+    order = args["order"]
+    _empty_order()
+    _load_spec(order["spec"])
+    state = st.session_state
+    for field in ("target_weight_kg", "weight_overflow_kg", "min_use_kg",
+                  *(f"{key}_{part}" for key in METRICS for part in ("min","target","max"))):
+        state["cfg_"+field] = order[field]
+    state.update(pool=pool, inventory_file_name=TRIAL_STOCK.name, inventory_upload_error=None,
+                 cfg_plan_limit=args["max_solutions"], cfg_history_enabled=order["use_history_preference"],
+                 trial_metadata={k:order[k] for k in ("allowed_sources","batch_no","prod_date","pack_spec",
+                                                        "bag_type","mix_hours","order_note","preferred_strategy")},
+                 wizard_step=2)
+
+
 def _render_upload(pool: List[BatchItem]) -> None:
     st.subheader("半成品库存")
     st.file_uploader(
@@ -258,6 +282,8 @@ def _render_upload(pool: List[BatchItem]) -> None:
         st.error(st.session_state["inventory_upload_error"])
     if not pool:
         st.caption("读取第一张工作表。首次试用可选择随包的《演示用半成品库存表.xlsx》。")
+        if TRIAL_STOCK.is_file() and TRIAL_CALL.is_file():
+            st.button("试算历史订单 · 160BL 纯牛皮 10 吨", key="load_historical_order", on_click=_load_historical_order)
         return
     st.success(f"{st.session_state['inventory_file_name']} · {len(pool)} 条库存 · 共 {sum(b.stock_kg for b in pool):,} kg")
     with st.expander("核对库存明细"):
@@ -307,6 +333,9 @@ def _render_target():
 def _order_fields(capacity):
     state = st.session_state
     values = {"recipe_only": True, "spec": state["cfg_spec"]}
+    metadata = state.get("trial_metadata", {})
+    if metadata:
+        values.update({"allowed_sources":metadata["allowed_sources"]} if capacity else metadata)
     if not capacity:
         values.update(target_weight_kg=state["cfg_target_weight_kg"], weight_overflow_kg=state["cfg_weight_overflow_kg"] or 0,
                       use_history_preference=bool(state["cfg_history_enabled"] and history_profile(state["cfg_spec"], state["cfg_target_weight_kg"])))
@@ -409,6 +438,21 @@ if cur_step == 1:
             _go_to_step(2)
 elif cur_step == 2:
     st.subheader("填写配料要求")
+    if state.get("trial_metadata"):
+        st.caption("历史订单 2204116 · " + state["trial_metadata"]["order_note"] +
+                   " 初始冻力和粘度取历史配方加权值，各允许 ±1%。")
+        brief_path = TRIAL_DIR / "历史订单2204116_试算摘要.json"
+        list_path = TRIAL_DIR / "历史订单2204116_七批替换配方.csv"
+        if brief_path.is_file() and list_path.is_file():
+            with st.expander("查看原单七批配比的试算记录"):
+                brief = json.loads(brief_path.read_text(encoding="utf-8"))
+                st.caption("原单实投 10,006 kg。按原比例折合 10,000 kg，固定七份用量，最多替换两批。下表为这组固定条件的结果。")
+                st.dataframe([{"可选牛皮批数":int(size),"指标容差":tol,"不同配比":row[0],"不同批号组合":row[1]}
+                              for size,rows in brief["counts"].items()
+                              for tol,row in zip(("精确匹配","±0.5%","±1%"),rows)],
+                             hide_index=True,width="stretch")
+                st.download_button("下载 ±1% 的全部七批配比", list_path.read_bytes(), list_path.name,
+                                   "text/csv", on_click="ignore")
     state["mode_picker"] = state["task_mode"]
     def switch_task():
         state["task_mode"] = state["mode_picker"]

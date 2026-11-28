@@ -20,6 +20,9 @@ DESKTOP = PROJECT / "desktop"
 BASE_PYTHON = Path(sys.base_prefix)
 SAVED = PROJECT / "配方智能体demo"
 ARCHIVED_REPLAY = PROJECT / "演示交付" / "求解过程交互回放.html"
+TRIAL_DIR = PROJECT / "演示交付" / "历史订单试算"
+TRIAL_FILES = [TRIAL_DIR / ("历史订单2204116_" + name) for name in
+               ("候选库存.xlsx","工具调用.json","试算摘要.json","七批替换配方.csv")]
 STDLIB_DLLS = (
     "python.exe", "pythonw.exe", "python313.dll", "python3.dll", "vcruntime140.dll",
     "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll", "LICENSE_PYTHON.txt",
@@ -46,7 +49,7 @@ def add_tree(bundle: ZipFile, source: Path, target: str, excluded: set[str]) -> 
 def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     # Explicit release inputs keep local outputs, customer documents and caches out.
     files = [PROJECT / name for name in (
-        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py",
+        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py",
         "blend_tool.py", "history_windows.py", "learn_history.py", "src/history_profiles.json", "README.md", "requirements.txt",
         "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
@@ -56,6 +59,8 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
         files.extend(sorted((PROJECT / folder).glob(pattern)))
     if ARCHIVED_REPLAY.is_file():
         files.append(ARCHIVED_REPLAY)
+    if all(p.is_file() for p in TRIAL_FILES):
+        files.extend(TRIAL_FILES)
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         for path in files:
             method = ZIP_STORED if path.suffix in {".whl", ".xlsx"} else ZIP_DEFLATED
@@ -84,6 +89,9 @@ def main() -> None:
             bundle.write(PROJECT / "app.py", "app.py")
             if ARCHIVED_REPLAY.is_file():
                 bundle.write(ARCHIVED_REPLAY, ARCHIVED_REPLAY.relative_to(PROJECT))
+            if all(p.is_file() for p in TRIAL_FILES):
+                for path in TRIAL_FILES:
+                    bundle.write(path, path.relative_to(PROJECT))
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             bundle.write(PROJECT / "src" / "production_form.xlsx", "src/production_form.xlsx")
