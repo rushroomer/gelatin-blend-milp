@@ -24,34 +24,47 @@ STEM = "历史订单2204116"
 COW = ["酸法牛皮", "碱法牛皮", "酸碱法牛皮"]
 
 
-def read_order(forms, process):
+def issue_dates(forms):
     dates = defaultdict(set)
     for row in forms:
         for col in range(len(row)-5):
             if row[col] == "产品规格" and isinstance(row[col+5], datetime):
                 dates[str(row[col+3]).strip()].add(row[col+5].date())
-    idx, = (i for i,r in enumerate(forms) if str(r[3]) == ORDER_ID and r[0] == "产品规格")
+    return dates
+
+
+def reconciled_order(forms, process, batch_no):
+    idx, = (i for i,r in enumerate(forms) if str(r[3]) == batch_no and r[0] == "产品规格")
     stop = next(i for i in range(idx+5,len(forms)) if str(forms[i][0]).startswith("备注"))
     note = forms[stop][1]
     plan = int(re.search(r"共(\d+)Kg",forms[idx+1][3],re.I)[1])
     material = [r for r in forms[idx+5:stop] if r[0] and r[0] != "操作要点"]
-    p, = (i for i,r in enumerate(process) if str(r[0]) == ORDER_ID and r[2] == forms[idx][1])
-    end = next(i for i in range(p+2,len(process)) if process[i][0] is not None and isinstance(process[i][2],str) and process[i][4] is None)
+    p, = (i for i,r in enumerate(process) if str(r[0]) == batch_no and r[2] == forms[idx][1])
+    end = next((i for i in range(p+2,len(process)) if process[i][0] is not None and isinstance(process[i][2],str) and process[i][4] is None), len(process))
     used = [r for r in process[p+2:end] if isinstance(r[4],(int,float)) and r[4]>0]
     printed = {str(r[0]):(int(str(r[1]).split("/")[0]), r[3], r[4]) for r in material}
     assert len(printed)==len(material)==len(used)
     assert printed == {str(r[5]):(r[4],r[12],r[14]) for r in used}
     kg = sum(r[4] for r in used)
     centers = [sum(Fraction(str(r[col])) * r[4] for r in used) / kg for col in (12,14)]
-    assert kg == process[p+1][4] and all(abs(float(center)-process[p+1][col])<1e-8 for center,col in zip(centers,(2,0)))
+    assert any(row[0] is None and row[1]==kg for row in forms[idx+5:stop])
+    if len(used)>1 or process[p+1][4] is not None:
+        assert kg == process[p+1][4] and all(abs(float(center)-process[p+1][col])<1e-8 for center,col in zip(centers,(2,0)))
+    fields = dict(spec=forms[idx][1],batch_no=batch_no,prod_date=forms[idx][5].date().isoformat(),
+                  pack_spec=forms[idx+1][1],order_note=note,target_weight_kg=plan)
+    return fields,centers,printed,[idx+1,stop+1,p+1,end]
+
+
+def read_order(forms, process):
+    fields,centers,printed,refs=reconciled_order(forms,process,ORDER_ID)
+    note=fields["order_note"]
     assert all(token in note for token in ("纯牛皮","白纸袋","加拌1小时"))
-    order = dict(spec=forms[idx][1],batch_no=ORDER_ID,prod_date=forms[idx][5].date().isoformat(),
-                 pack_spec=forms[idx+1][1],bag_type="白纸袋",mix_hours=1.,order_note=note,
-                 target_weight_kg=plan,weight_overflow_kg=0,min_use_kg=500,allowed_sources=COW,
+    order = dict(fields,bag_type="白纸袋",mix_hours=1.,
+                 weight_overflow_kg=0,min_use_kg=500,allowed_sources=COW,
                  recipe_only=True,preferred_strategy="customer_priority",use_history_preference=True)
     for key,center in zip(("bloom","visc"),centers):
         order.update({key+"_min":float(center*99/100),key+"_target":float(center),key+"_max":float(center*101/100)})
-    return order, centers, printed, dates, [idx+1,stop+1,p+1,end]
+    return order, centers, printed, issue_dates(forms), refs
 
 
 def reconstruct(sheets, dates, order):
@@ -78,7 +91,7 @@ def reconstruct(sheets, dates, order):
                 continue
             if r[0] != r[5]-sum(q for _,q in issues):
                 continue
-            if any(bid!=ORDER_ID and (not dates.get(bid) or min(dates[bid])<=day) for bid,_ in issues):
+            if any(bid!=order["batch_no"] and (not dates.get(bid) or min(dates[bid])<=day) for bid,_ in issues):
                 continue
             selected.append([r[5],*r[1:33]])
             bid = str(r[1]).strip()

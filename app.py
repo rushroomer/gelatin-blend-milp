@@ -284,6 +284,10 @@ def _render_upload(pool: List[BatchItem]) -> None:
         st.caption("读取第一张工作表。首次试用可选择随包的《演示用半成品库存表.xlsx》。")
         if TRIAL_STOCK.is_file() and TRIAL_CALL.is_file():
             st.button("试算历史订单 · 160BL 纯牛皮 10 吨", key="load_historical_order", on_click=_load_historical_order)
+        comparison = TRIAL_DIR / "五张订单_MILP自由配料对照.xlsx"
+        if comparison.is_file():
+            st.download_button("查看五张历史订单的自由配料对照", comparison.read_bytes(), comparison.name,
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", on_click="ignore")
         return
     st.success(f"{st.session_state['inventory_file_name']} · {len(pool)} 条库存 · 共 {sum(b.stock_kg for b in pool):,} kg")
     with st.expander("核对库存明细"):

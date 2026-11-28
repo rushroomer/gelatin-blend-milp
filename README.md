@@ -57,3 +57,9 @@ Windows 发布时运行 `python desktop/build_exe.py`。构建同时更新桌面
 ```powershell
 python historical_order_trial.py "半成品库存数据2019~2022.xlsx" "演示交付/历史订单试算"
 ```
+
+五张不同规格的独立限时搜索可用以下命令复算。输出保留各单原始配方、按日重建的候选库存、指标、实际投料，以及搜索是否穷尽。
+
+```powershell
+python historical_free_search.py "半成品库存数据2019~2022.xlsx" "outputs/free_milp/studies.json" --seconds 30
+```

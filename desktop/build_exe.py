@@ -21,6 +21,7 @@ BASE_PYTHON = Path(sys.base_prefix)
 SAVED = PROJECT / "配方智能体demo"
 ARCHIVED_REPLAY = PROJECT / "演示交付" / "求解过程交互回放.html"
 TRIAL_DIR = PROJECT / "演示交付" / "历史订单试算"
+FREE_SEARCH_REPORT = TRIAL_DIR / "五张订单_MILP自由配料对照.xlsx"
 TRIAL_FILES = [TRIAL_DIR / ("历史订单2204116_" + name) for name in
                ("候选库存.xlsx","工具调用.json","试算摘要.json","七批替换配方.csv")]
 STDLIB_DLLS = (
@@ -49,7 +50,7 @@ def add_tree(bundle: ZipFile, source: Path, target: str, excluded: set[str]) -> 
 def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     # Explicit release inputs keep local outputs, customer documents and caches out.
     files = [PROJECT / name for name in (
-        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py",
+        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py", "historical_free_search.py",
         "blend_tool.py", "history_windows.py", "learn_history.py", "src/history_profiles.json", "README.md", "requirements.txt",
         "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
@@ -61,6 +62,8 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
         files.append(ARCHIVED_REPLAY)
     if all(p.is_file() for p in TRIAL_FILES):
         files.extend(TRIAL_FILES)
+    if FREE_SEARCH_REPORT.is_file():
+        files.append(FREE_SEARCH_REPORT)
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         for path in files:
             method = ZIP_STORED if path.suffix in {".whl", ".xlsx"} else ZIP_DEFLATED
@@ -92,6 +95,8 @@ def main() -> None:
             if all(p.is_file() for p in TRIAL_FILES):
                 for path in TRIAL_FILES:
                     bundle.write(path, path.relative_to(PROJECT))
+            if FREE_SEARCH_REPORT.is_file():
+                bundle.write(FREE_SEARCH_REPORT, FREE_SEARCH_REPORT.relative_to(PROJECT))
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             bundle.write(PROJECT / "src" / "production_form.xlsx", "src/production_form.xlsx")
