@@ -92,7 +92,8 @@ def _validate_fields(order):
             raise ToolCallError("INVALID_CALL", f"字段 {key} 需要有限数")
 
 
-def _request(params, pool):
+def build_order_request(params, pool):
+    """Build a recipe from the same explicit order fields for the UI and agent."""
     # Previously exported comprehensive calls identify their product-wide QC limits.
     recipe_only = params.get("recipe_only", "so2_max" not in params and "chromium_max" not in params)
     if not recipe_only:
@@ -186,7 +187,7 @@ def capacity_call(pool, call):
         or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
     ):
         raise ToolCallError("INVALID_CALL", "求解时限必须在 0–20 秒内")
-    req = _request(dict(conditions, preferred_strategy="feasible_only"), pool)
+    req = build_order_request(dict(conditions, preferred_strategy="feasible_only"), pool)
     return capacity_report(pool, req, runs, minimum, maximum, budget)
 
 
@@ -219,7 +220,7 @@ def solve_call(pool, call):
         raise ToolCallError("INVALID_CALL", "solve_budget_seconds 必须在 0–20 秒内")
     return run_optimization_pipeline(
         pool,
-        _request(order, pool),
+        build_order_request(order, pool),
         max_solutions=limit,
         solve_budget_seconds=budget,
     )

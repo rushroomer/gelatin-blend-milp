@@ -29,14 +29,14 @@ def render_capacity_limits():
         col.caption(caption)
 
 
-def capacity_input(pool, request):
+def capacity_input(pool, request, conditions=None):
     minimum = st.session_state["cfg_capacity_min"]
     maximum = st.session_state["cfg_capacity_max"]
     if minimum is None or (maximum is not None and minimum > maximum):
         return None, "请填写每套最少投料，并确保它小于或等于每套最多投料。"
     if request.parse_errors:
         return None, "；".join(request.parse_errors)
-    return make_capacity_call(capacity_conditions(request), compute_inventory_snapshot_hash(pool),
+    return make_capacity_call(conditions if conditions is not None else capacity_conditions(request), compute_inventory_snapshot_hash(pool),
                               st.session_state["cfg_capacity_runs"], minimum, maximum), None
 
 

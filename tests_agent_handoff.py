@@ -211,9 +211,9 @@ class Handoff(unittest.TestCase):
             ).run()
             page.button(key="jump_step_2").click().run()
             # Start from a quality interval alone before entering a fixed-weight order.
-            self.assertEqual(page.session_state["enabled_options"], [])
+            self.assertTrue(all(page.checkbox(key="use_"+q).value for q in ("bloom", "visc")))
             page.radio(key="mode_picker").set_value("测算库存可配量").run()
-            page.button(key="add_bloom").click().run()
+            page.checkbox(key="use_visc").uncheck().run()
             page.number_input(key="capacity_max").set_value(600).run()
             page.button(key="review_conditions").click().run()
             self.assertEqual(page.session_state["wizard_step"], 3)

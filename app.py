@@ -6,16 +6,12 @@ r"""
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
-from html import escape
-from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List
 from zipfile import BadZipFile
 
-import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from openpyxl.utils.exceptions import InvalidFileException
@@ -25,28 +21,20 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from src.data_loader import (
-    CORE_UNKNOWN_SPEC_REQUIRED,
-    STATUTORY_SAFETY_CEILINGS,
     SPEC_KNOWLEDGE_BASE,
-    STRATEGY_LABELS,
-    OPTIONAL_QUALITY,
     BatchItem,
     BlendRequest,
-    apply_spec_defaults,
-    assemble_web_request,
     compute_inventory_snapshot_hash,
     load_inventory_pool,
 )
-from src.agent_tools import SELECT, make_solve_call, solve_call
+from src.agent_tools import SELECT, build_order_request, make_solve_call, solve_call
 from src.capacity_view import capacity_input, render_capacity_limits, render_capacity_review, render_capacity_result
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
-from src.model_view import render_model
 from src.history_habits import history_profile
 from src.recipe_output import ingredient_rows, quality_rows_for_sheet
-from src.recipe_charts import batch_comparison_html, quality_map
-from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order, narrow_capacity_order
-from src.milp_engine import STRATEGY_PROFILES, OptimizationReport, RecipeSolution
+from src.recipe_charts import batch_comparison_html
+from src.milp_engine import OptimizationReport, RecipeSolution
 
 
 st.set_page_config(
@@ -81,7 +69,7 @@ st.markdown(
     }
     .block-container {
         padding-bottom: 3rem;
-        max-width: 100%;
+        max-width: 1280px;
     }
     p, li, label, .stMarkdown {
         font-size: 16px !important;
@@ -138,130 +126,6 @@ st.markdown(
         color: #475569;
     }
 
-    /* 方案排名卡片 */
-    .rank-card {
-        background: #ffffff;
-        border: 1.5px solid #cbd5e1;
-        border-radius: 14px;
-        padding: 18px 20px;
-        box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
-        margin-bottom: 10px;
-        height: 100%;
-    }
-    .rank-card-top {
-        background: linear-gradient(180deg, #eff6ff 0%, #ffffff 42%);
-        border: 2.5px solid #2563eb;
-        border-radius: 14px;
-        padding: 18px 20px;
-        box-shadow: 0 8px 22px rgba(37, 99, 235, 0.14);
-        margin-bottom: 10px;
-        height: 100%;
-    }
-    .rank-card-bm {
-        background: #f8fafc;
-        border: 1.5px dashed #64748b;
-        border-radius: 14px;
-        padding: 18px 20px;
-        margin-bottom: 10px;
-        height: 100%;
-    }
-    .rank-badge {
-        display: inline-block;
-        padding: 3px 10px;
-        border-radius: 999px;
-        font-size: 13px;
-        font-weight: 800;
-        margin-bottom: 8px;
-    }
-    .rank-badge-1 { background: #1d4ed8; color: #ffffff; }
-    .rank-badge-2 { background: #0f766e; color: #ffffff; }
-    .rank-badge-3 { background: #475569; color: #ffffff; }
-    .rank-badge-bm { background: #e2e8f0; color: #334155; }
-
-    /* KPI 卡片 */
-    .kpi-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-top: 4px solid #2563eb;
-        border-radius: 12px;
-        padding: 16px 18px;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-    }
-    .kpi-label { font-size: 14px; font-weight: 700; color: #64748b; margin-bottom: 4px; }
-    .kpi-value { font-size: 28px; font-weight: 800; color: #0f172a; line-height: 1.2; }
-    .kpi-sub { font-size: 14px; font-weight: 600; color: #059669; margin-top: 4px; }
-
-    /* 吨袋领料视觉标签 */
-    .bag-row-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-left: 5px solid #2563eb;
-        border-radius: 12px;
-        padding: 14px 18px;
-        margin-bottom: 10px;
-    }
-    .bag-chip-whole {
-        display: inline-block;
-        background: #dcfce7;
-        color: #166534;
-        border: 1px solid #86efac;
-        border-radius: 8px;
-        padding: 4px 10px;
-        font-size: 14px;
-        font-weight: 700;
-        margin: 3px 6px 3px 0;
-    }
-    .bag-chip-split {
-        display: inline-block;
-        background: #fef3c7;
-        color: #92400e;
-        border: 1.5px dashed #f59e0b;
-        border-radius: 8px;
-        padding: 4px 10px;
-        font-size: 14px;
-        font-weight: 700;
-        margin: 3px 6px 3px 0;
-    }
-    .bag-chip-keep {
-        display: inline-block;
-        background: #f1f5f9;
-        color: #64748b;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        padding: 4px 10px;
-        font-size: 14px;
-        font-weight: 600;
-        margin: 3px 6px 3px 0;
-    }
-
-    /* 生产指令单打印框 */
-    .rsop-box {
-        border: 2px solid #0f172a;
-        padding: 26px 30px;
-        background: #ffffff;
-        color: #111827;
-        font-family: "SimSun", "Songti SC", "Microsoft YaHei", serif;
-        border-radius: 6px;
-        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-    }
-    .rsop-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 12px;
-        font-size: 16px;
-    }
-    .rsop-table th, .rsop-table td {
-        border: 1.5px solid #1f2937;
-        padding: 9px 12px;
-        text-align: left;
-    }
-    .rsop-table th {
-        background: #f1f5f9;
-        text-align: center;
-        font-weight: 800;
-    }
-
-    /* 总结意图条 */
     </style>
     """,
     unsafe_allow_html=True,
@@ -273,37 +137,8 @@ st.markdown(
 # ============================================================================
 MAX_DEMO_PLANS = 10
 DEFAULT_DEMO_OUTPUT_EXCEL = os.path.join(os.environ.get("FACTORY_DEMO_OUTPUT_DIR", ROOT_DIR), "产物搭配方案输出.xlsx")
-SOLVE_STATUS_LABELS = {
-    "OPTIMAL_EXACT": "已证最优",
-    "OPTIMAL_TOLERANCE": "容差内收敛",
-    "FEASIBLE_TIME_LIMIT": "已找到方案，最优性未证实",
-    "INFEASIBLE_PROVEN": "已证无解",
-    "TIMEOUT_NO_SOLUTION": "限时未找到解",
-    "NOT_RUN": "未执行",
-    "SKIPPED_SOLUTION_LIMIT": "超出方案上限",
-    "SOLVER_ERROR": "求解异常",
-}
-
-
 def _render_agent_result(report: OptimizationReport) -> None:
     payload = report.to_agent_dict()
-    ranks = {sol.solution_id: rank for rank, sol in enumerate(report.solutions, 1)}
-    if report.strategy_runs:
-        with st.expander("按策略查看求解状态"):
-            st.caption("Gap 为当前方案目标值与求解器已证明下界的相对差距。它衡量该策略还有多少优化空间尚未排除，单位是目标值的百分比。")
-            st.dataframe(
-                [{
-                    "策略": STRATEGY_LABELS[run.strategy_code],
-                    "状态": SOLVE_STATUS_LABELS.get(run.solve_status, run.solve_status),
-                    "当前目标值": run.primal_bound, "已证明下界": run.dual_bound,
-                    "目标差距 (Gap)": f"{run.mip_gap_pct:.3f}%" if run.mip_gap_pct is not None and math.isfinite(run.mip_gap_pct) else "—",
-                    "对应方案": ranks.get(run.solution_id),
-                    "最优性依据": ("严格方案达到全库存数学下界"
-                               if run.optimality_proof == "STRICT_WITNESS_AT_GLOBAL_LOWER_BOUND" else "见求解状态与上下界"),
-                } for run in report.strategy_runs],
-                hide_index=True,
-                width="stretch",
-            )
     with st.expander("AI 结构化结果"):
         st.download_button(
             "下载结果 JSON",
@@ -323,34 +158,33 @@ def _render_agent_result(report: OptimizationReport) -> None:
 
 ORDER_MODE = "按订单重量配料"
 CAPACITY_MODE = "测算库存可配量"
-SELECTION_FIELDS = ("min_batches", "max_batches", "max_weight_spread_kg", "demo_share_max", "min_use_kg", "max_split_bags")
-BAG_EXAMPLE_FIELDS = ("max_batches", "max_split_bags", "min_use_kg", "locked_batches")
+METRICS = {"bloom": ("冻力", "g"), "visc": ("粘度", "mPa·s")}
+BATCH_LIMITS = {
+    "min_batches": ("最少使用几批", 1),
+    "max_batches": ("最多使用几批", 1),
+    "max_weight_spread_kg": ("两批投料最多相差多少 kg", 0),
+}
 
 
-def _apply_request_settings(req: BlendRequest, options=()) -> None:
+def _load_spec(spec):
     state = st.session_state
-    state["base_req_dict"] = req.to_dict()
-    for field, value in req.canonical_business_dict().items():
-        state[f"cfg_{field}"] = value
-    if req.max_weight_spread_kg is None:
-        state["cfg_max_weight_spread_kg"] = 500
-    state["cfg_preferred_strategies"] = req.preferred_strategies or [req.preferred_strategy]
-    state["enabled_options"] = list(options) + [k for k in state["cfg_preferred_strategies"] if k != "feasible_only"]
-    state["manual_lock_text"] = ""
-
-
-def _apply_capacity_example():
-    _apply_request_settings(narrow_capacity_order(), ("bloom", "visc", *SELECTION_FIELDS))
-    st.session_state.update(cfg_target_weight_kg=None, cfg_preferred_strategies=[],
-                            cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=1000)
+    state["cfg_spec"] = spec
+    for metric in METRICS:
+        for suffix in ("min", "target", "max"):
+            field = f"{metric}_{suffix}"
+            state["cfg_"+field] = SPEC_KNOWLEDGE_BASE[spec][field]
 
 
 def _show_relaxations(report):
-    if not report.relax_suggestions:
+    editable = set(BATCH_LIMITS) | {"target_weight_kg", "weight_overflow_kg"}
+    for metric in METRICS:
+        if st.session_state["cfg_use_"+metric]:
+            editable.update(metric+"_"+s for s in ("min","max","target"))
+    choices = [v for v in report.relax_suggestions if v.patch_params and set(v.patch_params) <= editable]
+    if not choices:
         return
-    st.markdown("#### 可选降级方案")
-    st.caption("选择建议可预览调整后的订单。点击「开始计算」后，按新条件重新执行严格求解。")
-    for index, suggestion in enumerate(report.relax_suggestions, 1):
+    st.markdown("#### 调整订单再试算")
+    for index, suggestion in enumerate(choices, 1):
         with st.container(border=True):
             st.markdown(f"**{index}. {suggestion.title}**")
             if suggestion.verified_strictly_feasible:
@@ -363,30 +197,27 @@ def _show_relaxations(report):
                     "变动": f"{c.suggested_value-c.old_value:+g}{c.unit}"} for c in suggestion.param_changes],
                     hide_index=True, width="stretch")
             if st.button(f"采用建议 {index} · 查看新条件", key=f"relax_{index}"):
-                enabled = list(st.session_state["enabled_options"])
                 for key, value in suggestion.patch_params.items():
-                    option = key if key in GROUPS["批次与作业"] or key in GROUPS["投料与主指标"] else key.removesuffix("_min").removesuffix("_max")
-                    if option not in enabled:
-                        enabled.append(option)
                     st.session_state["cfg_" + key] = value
-                st.session_state["enabled_options"] = enabled
                 _go_to_step(3)
 
 
 def _empty_order():
-    _apply_request_settings(apply_spec_defaults({"spec": "220BL"}))
-    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, cfg_plan_limit=1, cfg_precise_bloom=True, cfg_precise_visc=True, task_mode=ORDER_MODE, cfg_history_enabled=True,
-                            cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None, capacity_result=None,
-                            cfg_preferred_strategy="feasible_only", cfg_preferred_strategies=[])
+    _load_spec("220BL")
+    st.session_state.update(cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE,
+                            cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
+                            cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
+                            cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
+                            cfg_weight_overflow_kg=0, capacity_result=None, solve_now=False,
+                            last_report=None, last_req_sig=None, selected_sol_id=None)
 
 
 def _ensure_initialized() -> None:
-    if "inventory_file_name" not in st.session_state:
+    if "cfg_use_bloom" not in st.session_state:
         _empty_order()
-        st.session_state.update(
-            pool=[], inventory_file_name=None, wizard_step=1,
-            manual_lock_text="", last_report=None, selected_sol_id=None,
-        )
+        st.session_state.setdefault("pool", [])
+        st.session_state.setdefault("inventory_file_name", None)
+        st.session_state["wizard_step"] = 2 if st.session_state["pool"] else 1
 
 
 def _read_uploaded_inventory() -> None:
@@ -398,7 +229,6 @@ def _read_uploaded_inventory() -> None:
         wizard_step=1,
         last_report=None, last_req=None, last_req_sig=None, selected_sol_id=None,
         multi_plan_excel_bytes=None, demo_output_saved=False,
-        cfg_locked_batches=[], cfg_excluded_batches=[], manual_lock_text="",
     )
     if upload is None:
         return
@@ -410,7 +240,6 @@ def _read_uploaded_inventory() -> None:
         return
     state.update(
         pool=pool, inventory_file_name=upload.name,
-        cfg_allowed_sources=[],
     )
 
 
@@ -439,318 +268,73 @@ def _go_to_step(step: int) -> None:
     st.rerun()
 
 
-def _sync_number(field: str, widget_key: str) -> None:
+def _save_field(field, widget):
+    st.session_state["cfg_" + field] = st.session_state[widget]
+
+
+def _number(panel, label, field, *, low, step, fmt=None, placeholder=None):
+    key = "number_" + field
+    st.session_state[key] = st.session_state["cfg_" + field]
+    panel.number_input(label, min_value=low, step=step, value=None, format=fmt, key=key,
+                       placeholder=placeholder, on_change=_save_field, args=(field, key))
+
+
+def _metric_editor(panel, metric, capacity):
     state = st.session_state
-    key = f"cfg_{field}"
-    value = state[widget_key]
-    if value is None:
-        if field == "target_weight_kg":
-            state[key] = None
+    label, unit = METRICS[metric]
+    key = "use_" + metric
+    state[key] = state["cfg_" + key]
+    if not panel.checkbox(f"{label}（{unit}）", key=key, on_change=_save_field, args=(key, key)):
         return
-    if field in ("bloom_target", "visc_target"):
-        metric = field.removesuffix("_target")
-        digits = 1 if metric == "bloom" else 2
-        offset = value - state[key]
-        for bound in ("min", "max"):
-            bound_key = f"cfg_{metric}_{bound}"
-            state[bound_key] = round(max(0.0, state[bound_key] + offset), digits)
-    state[key] = value
-
-
-def _number_and_slider(panel, label: str, field: str, low, slider_high, step, *, high=None) -> None:
-    """Use one request value for keyboard entry and slider changes."""
-    state = st.session_state
-    current = state[f"cfg_{field}"]
-    number_key = f"number_{field}"
-    slider_key = f"slider_{field}"
-    for key in (number_key, slider_key):
-        if state.get(key) != current:
-            state[key] = current
-    kwargs = {"min_value": low, "step": step, "on_change": _sync_number}
-    panel.number_input(label, max_value=high, key=number_key, value=None, args=(field, number_key), **kwargs)
-    if current is None:
-        return
-    panel.slider(
-        f"{label}滑条", max_value=max(slider_high, current), key=slider_key,
-        args=(field, slider_key), label_visibility="collapsed", **kwargs,
-    )
-
-
-GROUPS = {
-    "投料与主指标": {"weight_overflow_kg": "允许多投 (kg)", "bloom": "冻力 (g)", "visc": "勃氏粘度 (mPa·s)"},
-    "质量指标": {"bloom_spread": "批间冻力极差", "trans_450": "450 nm 透光率下限 (%)", "trans_620": "620 nm 透光率下限 (%)", "color": "色泽上限", "moisture": "水分上限 (%)", "black": "黑点上限", "fiber": "纤维上限", "ph": "pH 范围", "cond": "电导率上限", "visc_drop": "粘度降上限 (%)"},
-    "批次与作业": {"min_batches": "至少使用批次", "max_weight_spread_kg": "批间投料量差上限 (kg)", "demo_share_max": "演示批次合计占比上限 (%)", "max_batches": "最多使用批次", "max_split_bags": "最多拆袋数", "min_use_kg": "单批起配量 (kg)", "min_split_kg": "最小拆取和留存 (kg)", "locked_batches": "必选批次", "excluded_batches": "禁用批次", "allowed_sources": "允许皮种", "use_calibration": "启用皮种校准", "allow_tail_full_clear": "允许尾料整批清仓"},
-    "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k not in ("feasible_only", "historical_recipe", "customer_priority")},
-}
-NUMERIC_FIELDS = {
-    "min_batches": ("min_batches", 1, 40, 1),
-    "max_weight_spread_kg": ("max_weight_spread_kg", 0, 5000, 1),
-    "demo_share_max": ("demo_share_max", 0., 100., 1.),
-    "weight_overflow_kg": ("weight_overflow_kg", 0, 500, 1),
-    "max_batches": ("max_batches", 1, 40, 1), "max_split_bags": ("max_split_bags", 0, 40, 1),
-    "min_use_kg": ("min_use_kg", 0, 5000, 1), "min_split_kg": ("min_split_kg", 1, 200, 1),
-    "bloom_spread": ("bloom_spread_max", 0., 350., .1), "cond": ("cond_max", 0., 200., 1.),
-    **{k: (k+"_max", 0., 100., .1) for k in ("color","moisture","black","fiber","visc_drop")},
-    **{k: (k+"_min", 0., 100., .1) for k in ("trans_450","trans_620")},
-}
-
-
-def _toggle_option(key):
-    state = st.session_state
-    enabled = list(state["enabled_options"])
-    if key in enabled:
-        enabled.remove(key)
-        dependent = f"min_{key}_error"
-        if dependent in enabled:
-            enabled.remove(dependent)
-    else:
-        enabled.append(key)
-        if key in ("min_bloom_error", "min_visc_error"):
-            metric = key.split("_")[1]
-            if metric not in enabled:
-                enabled.append(metric)
-    state["enabled_options"] = enabled
-    modes = [option for option in enabled if option in STRATEGY_LABELS]
-    state["cfg_preferred_strategies"] = modes
-    state["cfg_preferred_strategy"] = modes[0] if modes else "feasible_only"
-
-
-def _change_metric(metric, action):
-    stt = st.session_state
-    lo, target, hi = (stt[f"cfg_{metric}_{part}"] for part in ("min", "target", "max"))
-    if action == "range":
-        lo, hi = stt["range_" + metric]
-        target = (lo + hi) / 2
-    elif action == "target":
-        new = stt["center_" + metric]
-        lo, hi, target = max(0., lo + new - target), hi + new - target, new
-    else:
-        tol = stt["error_" + metric]
-        if tol is None:
-            return
-        lo, hi = max(0., target - tol), target + tol
-    for part, val in zip(("min", "target", "max"), (lo, target, hi)):
-        stt[f"cfg_{metric}_{part}"] = round(val, 5)
-
-
-def _metric_editor(metric, label):
-    state = st.session_state
-    lo, target, hi = (state[f"cfg_{metric}_{part}"] for part in ("min", "target", "max"))
-    tol = round(hi-target, 5) if abs(target-lo-(hi-target)) < 1e-7 else None
-    state["range_"+metric] = (lo, hi)
-    state["center_"+metric] = target
-    state["error_"+metric] = tol
-    step = .01 if metric == "bloom" else .0001
-    fmt = "%.2f" if metric == "bloom" else "%.4f"
-    st.slider(label+" · 允许范围", 0., max(350. if metric=="bloom" else 8., hi), step=step, format=fmt, key="range_"+metric,
-              on_change=_change_metric, args=(metric,"range"))
-    if state["task_mode"] == ORDER_MODE and not state["cfg_preferred_strategies"]:
-        flag = "cfg_precise_" + metric
-        switch = "precise_" + metric
-        state[switch] = state.get(flag, True)
-        def toggle_precision():
-            state[flag] = state[switch]
-        if not st.checkbox("优先贴近目标值", key=switch, on_change=toggle_precision):
-            return
-    a,b = st.columns(2)
-    a.number_input("目标 · "+label, min_value=0., step=step, format=fmt, key="center_"+metric, on_change=_change_metric, args=(metric,"target"))
-    b.number_input("允许误差 ±", min_value=0., step=step, format=fmt, key="error_"+metric, on_change=_change_metric, args=(metric,"error"),
-                   placeholder="当前上下偏差不同")
-    st.caption(f"实际范围 {lo:g}–{hi:g} · 目标 {target:g}")
-
-
-OPTION_HELP = {
-    "weight_overflow_kg": "在订单重量之上，最多允许多投多少公斤。",
-    "bloom": "成品凝胶的强度。填写可接受的冻力范围。",
-    "visc": "成品胶液的黏稠程度。填写可接受的粘度范围。",
-    "bloom_spread": "入选批次中，最高与最低冻力允许相差多少。",
-    "trans_450": "成品在 450 nm 波长下至少要透过多少比例的光。",
-    "trans_620": "成品在 620 nm 波长下至少要透过多少比例的光。",
-    "color": "成品可接受的最高色泽读数。",
-    "moisture": "成品中水分所占的最高比例。",
-    "black": "成品可接受的最高黑点检测值。",
-    "fiber": "成品可接受的最高纤维检测值。",
-    "ph": "成品酸碱度允许的最低值和最高值。",
-    "cond": "成品溶液的电导率最多可以达到多少。",
-    "visc_drop": "成品粘度允许下降的最大百分比。",
-    "min_batches": "每套配方至少要用几个不同的半成品批号。",
-    "max_weight_spread_kg": "每套配方里，投得最多和最少的两个批次最多能差多少公斤。",
-    "demo_share_max": "带演示标记的库存，合计最多占每套投料的多少。填 0 可排除演示料。",
-    "max_batches": "每套配方最多可以用几个不同的半成品批号。",
-    "max_split_bags": "每套配方里，最多允许从几只库存袋中只取一部分。",
-    "min_use_kg": "选中一个批次后，至少要从这个批次取多少公斤。",
-    "min_split_kg": "一只袋只取部分时，取出的量和袋内剩余量各自至少要有多少公斤。",
-    "locked_batches": "指定每套配方都要使用的批号。",
-    "excluded_batches": "指定本次配料要避开的批号。",
-    "allowed_sources": "限定可用的原料皮种，例如酸法牛皮。",
-    "use_calibration": "按皮种系数修正冻力和粘度，再预测混合后的指标。",
-    "allow_tail_full_clear": "某批剩余库存低于单批起配量时，允许一次用完。",
-    **{k: v[1] for k, v in STRATEGY_PROFILES.items()},
-}
-
-
-def _sync_spec():
-    state = st.session_state
-    spec = state["order_spec_picker"]
-    state["cfg_spec"] = spec
-    state["base_req_dict"] = apply_spec_defaults({"spec": spec}).to_dict()
-    # Retain manually enabled attributes. Offer the new spec's starting values for inactive ones.
-    for field, value in SPEC_KNOWLEDGE_BASE[spec].items():
-        key = field.removesuffix("_min").removesuffix("_max").removesuffix("_target")
-        if key not in state["enabled_options"]:
-            state["cfg_" + field] = value
-
-
-def _render_history_default():
-    state = st.session_state
-    spec, kg = state["cfg_spec"], state["cfg_target_weight_kg"]
-    if kg is None or state["cfg_preferred_strategies"]:
-        return
-    profile = history_profile(spec, kg)
-    if not profile:
-        st.caption("该规格与重量的历史样本不足，按本单条件寻找可行配方。")
-        return
-    state["history_switch"] = state["cfg_history_enabled"]
-    st.checkbox("参考历史配料习惯", key="history_switch", on_change=_sync_history_switch)
-    n = profile["batches"][1]
-    st.caption(f"{spec} · {kg:,} kg 有 {profile['n']} 单历史记录。历史中位数 {n:g} 批，"
-               f"同等精度、成本与批数时，参考批间投料差 {profile['spread'][2]:,.2f} kg 以内的方案。")
-
-
-def _sync_history_switch():
-    st.session_state["cfg_history_enabled"] = st.session_state["history_switch"]
+    step, fmt = (.01, "%.2f") if metric == "bloom" else (.0001, "%.4f")
+    cols = panel.columns(2 if capacity else 3)
+    names = [("min", "最低"), ("max", "最高")]
+    if not capacity:
+        names.insert(1, ("target", "目标（可留空）"))
+    for col, (suffix, title) in zip(cols, names):
+        _number(col, title, metric+"_"+suffix, low=0., step=step, fmt=fmt,
+                placeholder="仅看范围" if suffix == "target" else "请填写")
 
 
 def _render_target():
-    st.markdown("**订单投料量**")
-    st.caption("填写这张订单计划投入的总重量，也可以选择常用重量。")
-    _number_and_slider(st, "目标投料量 (kg)", "target_weight_kg", 1, 20000, 1)
-    for col, tons in zip(st.columns(5), (1, 3, 5, 8, 10)):
-        col.button(f"{tons} 吨", key=f"weight_preset_{tons}", on_click=st.session_state.update,
-                   args=({"cfg_target_weight_kg": tons * 1000},), width="stretch")
+    _number(st, "订单重量（kg）", "target_weight_kg", low=1, step=1, placeholder="填写投料重量")
 
 
-def _render_options(pool, capacity_mode):
+def _order_fields(capacity):
     state = st.session_state
-    categories = [k for k in GROUPS if k != "优化策略" or not capacity_mode]
-    category = st.radio("配料条件", categories, horizontal=True, key="option_category")
-    choices = {k: v for k, v in GROUPS[category].items() if not capacity_mode or k != "weight_overflow_kg"}
-    common = {
-        "批次与作业": ("max_weight_spread_kg","min_batches","max_batches","min_use_kg"),
-        "优化策略": ("compact_batch","min_sources","uniform_weights"),
-    }.get(category, tuple(choices))
-    visible = [k for k in choices if k in common or k in state["enabled_options"]]
-    normal_cols = st.columns(2)
-    more = [k for k in choices if k not in visible]
-    extra_cols = st.expander("更多可选条件").columns(2) if more else []
-    for i, key in enumerate(visible + more):
-        label = choices[key]
-        columns = normal_cols if key in visible else extra_cols
-        with columns[i % 2].container():
-            active = key in state["enabled_options"]
-            st.button(("✓ " if active else "＋ ") + label, key=("remove_" if active else "add_") + key,
-                      on_click=_toggle_option, args=(key,), type="primary" if active else "secondary")
-            st.caption(OPTION_HELP[key])
-            if not active:
-                continue
-            if key in NUMERIC_FIELDS:
-                field,low,high,step = NUMERIC_FIELDS[key]
-                if key in {"min_batches", "max_batches", "max_split_bags"}:
-                    high = max(high, len({b.batch_id for b in pool}))
-                _number_and_slider(st,label,field,low,high,step,high=100. if key in ("trans_450","trans_620","moisture","visc_drop","demo_share_max") else None)
-            elif key in ("bloom","visc"):
-                _metric_editor(key,label)
-            elif key=="ph":
-                bounds = st.slider("允许 pH",0.,14.,(state["cfg_ph_min"],state["cfg_ph_max"]),step=.1)
-                state["cfg_ph_min"],state["cfg_ph_max"] = bounds
-            elif key in ("allowed_sources","locked_batches","excluded_batches"):
-                choices = sorted({b.source if key=="allowed_sources" else b.batch_id for b in pool})
-                state["cfg_"+key] = st.multiselect(label,choices,default=[v for v in state["cfg_"+key] if v in choices])
+    values = {"recipe_only": True, "spec": state["cfg_spec"]}
+    if not capacity:
+        values.update(target_weight_kg=state["cfg_target_weight_kg"], weight_overflow_kg=state["cfg_weight_overflow_kg"] or 0,
+                      use_history_preference=bool(state["cfg_history_enabled"] and history_profile(state["cfg_spec"], state["cfg_target_weight_kg"])))
+    for metric in METRICS:
+        if state["cfg_use_"+metric]:
+            for suffix in (("min", "max") if capacity else ("min", "target", "max")):
+                field = metric+"_"+suffix
+                if state["cfg_"+field] is not None:
+                    values[field] = state["cfg_"+field]
+    for field in BATCH_LIMITS:
+        if state["cfg_"+field] is not None:
+            values[field] = state["cfg_"+field]
+    return values
 
 
-
-def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> BlendRequest:
-    manual_raw = str(st.session_state.get("manual_lock_text", "") or "").strip()
-    manual_ids = [
-        tok.strip()
-        for tok in manual_raw.replace("，", ",").replace(";", ",").replace("\n", ",").split(",")
-        if tok.strip()
-    ]
-    ui_locks = [str(x).strip() for x in st.session_state.get("cfg_locked_batches", []) if str(x).strip()]
-    merged_locks = list(dict.fromkeys(ui_locks + manual_ids))
-
-    ui_excls = [str(x).strip() for x in st.session_state.get("cfg_excluded_batches", []) if str(x).strip()]
-    all_sources = sorted({b.source for b in pool})
-    allowed_sources = st.session_state.get("cfg_allowed_sources", all_sources or ["酸法牛皮"])
-    spec = str(st.session_state.get("cfg_spec", "220BL")).strip()
-
-    req = assemble_web_request(
-        st.session_state.get("base_req_dict", {}),
-        {
-            "batch_no": str(st.session_state.get("cfg_batch_no", "2611060")),
-            "product_name": str(st.session_state.get("cfg_product_name", "食品添加剂 明胶")),
-            "spec": spec,
-            "preferred_strategy": str(st.session_state.get("cfg_preferred_strategy", "balanced")),
-            "preferred_strategies": list(st.session_state.get("cfg_preferred_strategies", [])),
-            "target_weight_kg": 1 if capacity else int(st.session_state.get("cfg_target_weight_kg", 10000)),
-            "weight_overflow_kg": int(st.session_state.get("cfg_weight_overflow_kg", 50)),
-            "mesh_size": str(st.session_state.get("cfg_mesh_size", "8目")),
-            "bag_type": str(st.session_state.get("cfg_bag_type", "常规外袋")),
-            "bloom_target": st.session_state.get("cfg_bloom_target"),
-            "bloom_min": st.session_state.get("cfg_bloom_min"),
-            "bloom_max": st.session_state.get("cfg_bloom_max"),
-            "visc_target": st.session_state.get("cfg_visc_target"),
-            "visc_min": st.session_state.get("cfg_visc_min"),
-            "visc_max": st.session_state.get("cfg_visc_max"),
-            "bloom_spread_max": float(st.session_state.get("cfg_bloom_spread_max", 150.0)),
-            "color_max": float(st.session_state.get("cfg_color_max", 4.5)),
-            "moisture_max": float(st.session_state.get("cfg_moisture_max", 12.5)),
-            "visc_drop_max": float(st.session_state.get("cfg_visc_drop_max", 5.0)),
-            "ph_min": float(st.session_state.get("cfg_ph_min", 5.4)),
-            "ph_max": float(st.session_state.get("cfg_ph_max", 6.2)),
-            "cond_max": float(st.session_state.get("cfg_cond_max", 90.0)),
-            "trans_450_min": float(st.session_state.get("cfg_trans_450_min", 85.0)),
-            "trans_620_min": float(st.session_state.get("cfg_trans_620_min", 96.0)),
-            "black_max": float(st.session_state.get("cfg_black_max", 5.5)),
-            "fiber_max": float(st.session_state.get("cfg_fiber_max", 5.5)),
-            "peroxide_max": float(st.session_state.get("cfg_peroxide_max", 0.0)),
-            "so2_max": float(st.session_state.get("cfg_so2_max", 10.0)),
-            "chromium_max": float(st.session_state.get("cfg_chromium_max", 2.0)),
-            "allowed_sources": list(allowed_sources),
-            "allow_pending_micro": bool(st.session_state.get("cfg_allow_pending_micro", True)),
-            "allow_unmeasured_safety": bool(st.session_state.get("cfg_allow_unmeasured_safety", True)),
-            "locked_batches": merged_locks,
-            "excluded_batches": ui_excls,
-            "max_batches": int(st.session_state.get("cfg_max_batches", 6)),
-            "min_use_kg": int(st.session_state.get("cfg_min_use_kg", 500)),
-            "allow_tail_full_clear": bool(st.session_state.get("cfg_allow_tail_full_clear", False)),
-            "max_split_bags": int(st.session_state.get("cfg_max_split_bags", 1)),
-            "min_split_kg": int(st.session_state.get("cfg_min_split_kg", 20)),
-            "use_calibration": bool(st.session_state.get("cfg_use_calibration", False)),
-        },
-    )
-    enabled = st.session_state["enabled_options"]
-    req.min_batches = st.session_state["cfg_min_batches"] if "min_batches" in enabled else 1
-    req.max_weight_spread_kg = st.session_state["cfg_max_weight_spread_kg"] if "max_weight_spread_kg" in enabled else None
-    req.demo_share_max = st.session_state["cfg_demo_share_max"] if "demo_share_max" in enabled else 100.0
-    req.recipe_only = True
-    req.disabled_quality = [key for key in OPTIONAL_QUALITY if key not in enabled]
-    for field, neutral in {"weight_overflow_kg": 0, "max_batches": max(1,len(pool)), "max_split_bags": len(pool),
-                           "min_use_kg": 0, "min_split_kg": 1, "locked_batches": [], "excluded_batches": [],
-                           "allowed_sources": all_sources}.items():
-        if field not in enabled:
-            setattr(req, field, neutral)
-    req.use_calibration = "use_calibration" in enabled
-    req.allow_tail_full_clear = "allow_tail_full_clear" in enabled
-    req.batch_moisture_max, req.batch_trans_450_min = 100., 0.
-    req.precision_targets = [q for q in ("bloom", "visc") if q in enabled and st.session_state.get("cfg_precise_"+q, True)]
-    if "allowed_sources" in enabled and not req.allowed_sources:
-        req.parse_errors.append("已启用允许皮种，请至少选择一种，或取消该条件。")
-    if not capacity and not req.preferred_strategies:
-        req.preferred_strategy = "customer_priority"
-        req.omitted_quality_bounds = [q+"_target" for q in ("bloom","visc") if q in enabled and q not in req.precision_targets]
-        req.use_history_preference = bool(st.session_state["cfg_history_enabled"] and history_profile(req.spec, req.target_weight_kg))
-    return req
+def _build_current_request(pool, *, capacity=False):
+    values = _order_fields(capacity)
+    if capacity:
+        values.update(target_weight_kg=1, preferred_strategy="feasible_only")
+    request = build_order_request(values, pool)
+    for metric, (label, _) in METRICS.items():
+        if not st.session_state["cfg_use_"+metric]:
+            continue
+        lower, upper = values.get(metric+"_min"), values.get(metric+"_max")
+        target = values.get(metric+"_target")
+        if lower is None or upper is None or lower > upper:
+            request.parse_errors.append(f"请填写{label}的最低值和最高值，且最低值应小于或等于最高值。")
+        elif target is not None and not lower <= target <= upper:
+            request.parse_errors.append(f"{label}目标应位于所填范围内，或留空仅按范围计算。")
+    if request.min_batches > request.max_batches:
+        request.parse_errors.append("最少使用批数不能超过最多使用批数。")
+    return request
 
 
 def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: RecipeSolution) -> None:
@@ -774,51 +358,8 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
     axes = [key for key in ("bloom", "visc") if key not in req.disabled_quality]
     if axes:
         st.markdown("#### 入选半成品与订单目标")
-        view = "逐批对照"
-        if len(axes) == 2:
-            view = st.radio("查看质量指标", ["逐批对照", "全库存分布"], horizontal=True,
-                            label_visibility="collapsed", key="quality_map_view")
-        if view == "逐批对照":
-            st.caption("圆点表示半成品，菱形表示混配预测，绿带表示订单允许范围。填写的目标值以竖线标出。")
-            st.html(batch_comparison_html(req, sol))
-        else:
-            st.plotly_chart(quality_map(pool, req, sol), width="stretch", key="recipe_quality_chart")
-
-    with st.expander("车间领料明细"):
-        for idx_i, it in enumerate(sol.items, 1):
-            bag_chips = ""
-            for wb in it.whole_bags_picked:
-                bag_chips += f"<span class='bag-chip-whole'>✅ 整拿 {wb} kg</span>"
-            if it.split_taken_kg > 0:
-                bag_chips += (
-                    f"<span class='bag-chip-split'>✂️ 拆袋({it.split_bag_orig_kg}kg) → 取 {it.split_taken_kg}kg / 袋余 {it.split_leftover_kg}kg</span>"
-                )
-            if it.remaining_bags_after:
-                rem_str = " + ".join(str(x) for x in it.remaining_bags_after)
-                bag_chips += f"<span class='bag-chip-keep'>📦 领后结余：{it.remaining_stock_kg:,} kg（{rem_str}）</span>"
-            else:
-                bag_chips += "<span class='bag-chip-keep'>该库存单元已清空</span>"
-
-            lock_badge = (
-                "<span style='background:#dbeafe; color:#1e40af; padding:2px 8px; border-radius:6px; font-size:13px; font-weight:700; margin-left:8px;'>🔒 指定必选</span>"
-                if it.batch_id in req.locked_batches else ""
-            )
-            st.markdown(
-                f"""
-                <div class="bag-row-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
-                        <div style="font-size:18px; font-weight:800; color:#0f172a;">
-                            #{idx_i} &nbsp;{escape(it.batch_id)} <span style="font-size:15px; font-weight:600; color:#475569;">（{escape(it.source)} · {escape(it.storage_unit_id) or '原表第 ' + str(it.source_row) + ' 行'} · 库龄 {int(round(it.age_days))} 天）</span>{lock_badge}
-                        </div>
-                        <div style="font-size:18px; font-weight:800; color:#1d4ed8;">
-                            领用 {it.used_kg:,} kg <span style="font-size:14px; font-weight:600; color:#64748b;">（占比 {it.weight_ratio_pct:.1f}% · 共 {it.pieces_count} 件）</span>
-                        </div>
-                    </div>
-                    <div>{bag_chips}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        st.caption("圆点表示各批半成品，菱形表示混配结果，绿色区间表示订单要求。")
+        st.html(batch_comparison_html(req, sol))
 
 
 # ============================================================================
@@ -832,12 +373,12 @@ state = st.session_state
 capacity_mode = state["task_mode"] == CAPACITY_MODE
 ready = state["cfg_target_weight_kg"] is not None
 req = _build_current_request(pool, capacity=capacity_mode) if pool and (ready or capacity_mode) else None
-cap_call, cap_problem = capacity_input(pool, req) if pool and capacity_mode else (None, None)
+cap_call, cap_problem = capacity_input(pool, req, _order_fields(True)) if pool and capacity_mode else (None, None)
 if capacity_mode:
     saved_capacity = state.get("capacity_result")
     current_result = bool(cap_call and saved_capacity and saved_capacity[0] == cap_call)
 else:
-    current_result = req is not None and state.get("last_req_sig") == req.to_dict()
+    current_result = req is not None and state.get("last_req_sig") == (req.to_dict(), state["cfg_plan_limit"])
 step_titles = ("库存", "订单要求", "核对条件", "配方结果")
 requested_step = None
 
@@ -866,56 +407,45 @@ elif cur_step == 2:
     def switch_task():
         state["task_mode"] = state["mode_picker"]
     st.radio("你想计算什么？", [ORDER_MODE, CAPACITY_MODE], horizontal=True, key="mode_picker", on_change=switch_task)
+    state["order_spec_picker"] = state["cfg_spec"]
+    st.radio("订单规格", list(SPEC_KNOWLEDGE_BASE), horizontal=True, key="order_spec_picker",
+                 on_change=lambda: _load_spec(state["order_spec_picker"]))
+    st.caption("切换规格会重新填入冻力、粘度的目标和范围，可再按订单修改。")
     if capacity_mode:
-        st.write("比较两种生产安排能配出多少公斤：只做一套配方，或把同一份库存分给多套配方。")
-        with st.container(border=True):
-            st.markdown("**生产安排**")
-            render_capacity_limits()
-        with st.expander("试用示例"):
-            st.caption("限定冻力和粘度，每套最多投 1,000 kg，看看同一份库存可以安排几套。")
-            st.button("套用窄区间产量示例", on_click=_apply_capacity_example, key="capacity_example")
+        render_capacity_limits()
     else:
-        st.caption("先满足订单参数，再依次比较目标偏差、原料总成本和入选批数。成本按可用库存的元/kg 单价计算。")
-        with st.container(border=True):
-            state["order_spec_picker"] = state["cfg_spec"]
-            st.selectbox("订单规格", list(SPEC_KNOWLEDGE_BASE), key="order_spec_picker", on_change=_sync_spec)
-            _render_target()
-            _render_history_default()
-        with st.expander("示例订单"):
-            st.caption("精确投入 3,000 kg，选 2–4 批，批间投料量最多相差 100 kg。比较少用皮种、少用批次和均匀投料。")
-            if st.button("套用选材对照订单", key="demo_selection"):
-                _apply_request_settings(material_selection_order(), ("bloom", "visc", *SELECTION_FIELDS))
-                st.rerun()
-            available = any(b.batch_id == DEMO_BATCH and sorted(b.bags)==[768,777] and not b.bag_mismatch for b in pool)
-            st.caption(f"同一批次 {DEMO_BATCH} 有 768 kg 和 777 kg 两袋。选择一种订单，再到算法求解页核对条件。")
-            if not available:
-                st.info("本次库存缺少示例所需的两袋。可在下方自行填写配料要求。")
-            for column,(code,label,weight,overflow,description) in zip(st.columns(4), DEMO_CASES):
-                example = example_request(code,weight,overflow)
-                column.write(description)
-                if column.button(f"套用{label}",key="demo_"+code,disabled=not available,width="stretch"):
-                    fields = ["bloom", "visc", *BAG_EXAMPLE_FIELDS]
-                    if overflow:
-                        fields.append("weight_overflow_kg")
-                    _apply_request_settings(example, fields)
-                    st.rerun()
-    st.caption("按需添加质量和选材条件。带 ✓ 的选项会参与本次计算，再点一次可取消。")
-    _render_options(pool, capacity_mode)
-    if not capacity_mode and not state["cfg_preferred_strategies"]:
-        with st.expander("备选方案"):
-            state["cfg_plan_limit"] = st.number_input("最多返回几套定量配方", 1, MAX_DEMO_PLANS,
-                                                       value=state.get("cfg_plan_limit", 1), step=1)
-    if state["enabled_options"] or ready or capacity_mode:
-        st.button("重填订单", key="clear_requirements", on_click=_empty_order)
+        _render_target()
+    for panel, metric in zip(st.columns(2), METRICS):
+        _metric_editor(panel, metric, capacity_mode)
+
+    with st.expander("选材限制与备选配方" if not capacity_mode else "选材限制"):
+        st.caption("批数按不同半成品批号计算。投料差比较选中批号里最重和最轻的一批。")
+        for col, (field, (label, low)) in zip(st.columns(3), BATCH_LIMITS.items()):
+            _number(col, label, field, low=low, step=1, placeholder="不限")
+        if not capacity_mode:
+            left, right = st.columns(2)
+            _number(left, "最多允许多投（kg）", "weight_overflow_kg", low=0, step=1)
+            state["plan_count"] = state["cfg_plan_limit"]
+            right.number_input("最多返回几套备选配方", 1, MAX_DEMO_PLANS, key="plan_count",
+                               on_change=_save_field, args=("plan_limit", "plan_count"))
+            profile = history_profile(state["cfg_spec"], state["cfg_target_weight_kg"])
+            if profile:
+                state["history_switch"] = state["cfg_history_enabled"]
+                st.checkbox(f"条件相同时参考同规格的 {profile['n']} 张历史配方", key="history_switch",
+                            on_change=_save_field, args=("history_enabled", "history_switch"))
+    problem = cap_problem if capacity_mode else (" ".join(req.parse_errors) if req else None)
+    if problem:
+        st.warning(problem)
 
     if requested_step == 4 and not current_result:
         _go_to_step(3)
     if requested_step is not None and requested_step != cur_step:
         _go_to_step(requested_step)
 
-    action, review = st.columns(2)
+    action, review, reset = st.columns(3)
+    reset.button("重填订单", key="clear_requirements", on_click=_empty_order)
     if action.button("测算库存可配量" if capacity_mode else "生成配方单", key="solve_order_now", type="primary",
-                     disabled=bool(cap_problem) if capacity_mode else not ready):
+                     disabled=bool(problem) or (not capacity_mode and not ready)):
         state["solve_now"] = True
         _go_to_step(3)
     if review.button("核对本单条件", key="review_conditions"):
@@ -933,29 +463,28 @@ elif cur_step == 3:
             state["task_mode"] = CAPACITY_MODE
             _go_to_step(2)
         st.stop()
-    st.subheader("算法求解")
-    chosen_modes = req.preferred_strategies or [req.preferred_strategy]
+    st.subheader("核对本单条件")
     weight_high = req.target_weight_kg + req.weight_overflow_kg
-    metrics = [("投料范围", f"{req.target_weight_kg:,}–{weight_high:,} kg")]
+    metrics = [("投料范围", f"{req.target_weight_kg:,}–{weight_high:,} kg" if req.weight_overflow_kg else f"{req.target_weight_kg:,} kg")]
     if "bloom" not in req.disabled_quality:
         metrics.append(("冻力范围", f"{req.bloom_min:g}–{req.bloom_max:g} g"))
     if "visc" not in req.disabled_quality:
         metrics.append(("粘度范围", f"{req.visc_min:g}–{req.visc_max:g} mPa·s"))
     for col, (name, value) in zip(st.columns(len(metrics)), metrics):
         col.metric(name, value)
-    st.write("求解策略 · " + "、".join(STRATEGY_LABELS[mode] for mode in chosen_modes))
-    if req.use_history_preference or "historical_recipe" in chosen_modes:
+    st.caption("先满足订单范围，再依次比较目标偏差、原料成本和使用批数。")
+    if req.use_history_preference:
         profile = history_profile(req.spec, req.target_weight_kg)
         st.caption(f"参考 {profile['n']} 单 {req.spec} 历史配方 · 常用 {profile['batches'][1]:g} 批"
                    f" · 批间投料差参考上限 {profile['spread'][2]:,.2f} kg")
+    for field, (label, _) in BATCH_LIMITS.items():
+        if field != "max_weight_spread_kg" and state["cfg_"+field] is not None:
+            st.write(f"{label} · {state['cfg_'+field]} 批")
     if req.max_weight_spread_kg is not None:
-        st.write(f"选材条件 · 使用 {req.min_batches}–{req.max_batches} 批，所有入选批次的最大投料量 − 最小投料量 ≤ {req.max_weight_spread_kg:,} kg。")
-    limit = state.get("cfg_plan_limit", 1) if chosen_modes == ["customer_priority"] else MAX_DEMO_PLANS
-    call = make_solve_call(req.canonical_business_dict(), compute_inventory_snapshot_hash(pool), limit)
+        st.write(f"入选批号中，最多和最少投料相差不超过 {req.max_weight_spread_kg:,} kg。")
+    limit = state["cfg_plan_limit"]
+    call = make_solve_call(_order_fields(False), compute_inventory_snapshot_hash(pool), limit)
     with st.expander("查看算法实际输入"):
-        labels = {"bloom":"冻力", "visc":"勃氏粘度", **GROUPS["质量指标"]}
-        render_model(req, labels, pool)
-        st.markdown("**提交参数 JSON**")
         st.json(call, expanded=False)
         st.download_button("下载本单工具调用 JSON", json.dumps(call, ensure_ascii=False, indent=2),
                            "blend-call.json", "application/json", on_click="ignore")
@@ -967,7 +496,7 @@ elif cur_step == 3:
         with st.spinner("正在校验约束并求解配方 · 整单计算预算 20 秒…", show_time=True):
             report = run_with_live_progress(solve_call, pool, call)
         st.session_state.update(
-            last_report=report, last_req=req, last_req_sig=req.to_dict(),
+            last_report=report, last_req=req, last_req_sig=(req.to_dict(), limit),
             selected_sol_id=report.solutions[0].solution_id if report.is_strictly_feasible else None,
             multi_plan_excel_bytes=None,
         )
@@ -1014,7 +543,7 @@ else:
         result_label = "已确认唯一可行配方" if report.search_completeness == "PROVEN_UNIQUE" else f"已找到 **{len(report.solutions)}** 套可行配方"
         st.success(f"✅ {result_label} · 用时 **{report.total_elapsed_ms / 1000:.1f} 秒**")
         metrics = [("实际投料", f"{top_sol.total_kg:,} kg"), ("入选批次", f"{top_sol.batch_count} 批")]
-        if req.max_weight_spread_kg is not None or "uniform_weights" in req.preferred_strategies:
+        if req.max_weight_spread_kg is not None:
             weights = top_sol.lot_weights_kg.values()
             metrics.append(("批间最大投料差", f"{max(weights)-min(weights):,} kg"))
         if "material_cost" in top_sol.ranking_objectives:
@@ -1047,20 +576,6 @@ else:
         with st.container(border=True):
             for err in dict.fromkeys([*report.blocking_errors, *report.conflict_summary]):
                 st.markdown(f"- {err}")
-    if report.is_strictly_feasible and len(report.strategy_runs) > 1:
-        solutions_by_id = {sol.solution_id: (index, sol) for index, sol in enumerate(report.solutions, 1)}
-        rows = []
-        for run in report.strategy_runs:
-            if run.solution_id not in solutions_by_id:
-                continue
-            index, candidate = solutions_by_id[run.solution_id]
-            amounts = sorted(candidate.lot_weights_kg.values())
-            rows.append({"策略": STRATEGY_LABELS[run.strategy_code], "方案": index,
-                         "皮种数": len({it.source for it in candidate.items}), "批次数": candidate.batch_count,
-                         "各批投料 (kg)": " / ".join(map(str, amounts)), "最大相差 (kg)": amounts[-1]-amounts[0]})
-        if rows:
-            st.markdown("#### 同一订单的选材对照")
-            st.dataframe(rows, hide_index=True, width="stretch")
     _show_relaxations(report)
 
     # 诊断报告与可行方案使用不同的展示区域。
