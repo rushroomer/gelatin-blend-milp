@@ -93,6 +93,7 @@ def check_demo(inventory_path: Path) -> None:
         assert not page.exception and page.session_state["wizard_step"] == 4 and report.is_strictly_feasible
         plan = report.solutions[0]
         assert min(plan.lot_weights_kg.values()) >= 500
+        assert any(w.label == "下载当前方案的模拟生产单" for w in page.get("download_button"))
         charts = [json.loads(widget.proto.spec) for widget in page.get("plotly_chart")]
         assert any(any(t.get("name") == "入选半成品" for t in chart["data"]) for chart in charts)
         assert plan.total_kg == 1000 and {q.metric_key for q in plan.qa_checks} == {"bloom","viscosity"}

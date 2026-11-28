@@ -179,6 +179,14 @@ def quality_map(pool, req, sol, *, focus=False, selected_only=False):
         figure.add_hrect(y0=req.visc_min, y1=req.visc_max, **area)
         figure.add_hline(y=req.visc_target, line=dict(color="#278672", dash="dot"))
 
+    aim_x = bloom_on and "bloom_target" not in req.omitted_quality_bounds
+    aim_y = visc_on and "visc_target" not in req.omitted_quality_bounds
+    if selected_only and (aim_x or aim_y):
+        for x, y in points:
+            figure.add_shape(type="line", x0=x, y0=y,
+                             x1=req.bloom_target if aim_x else x, y1=req.visc_target if aim_y else y,
+                             line=dict(color="rgba(44,105,113,.58)", width=1.5, dash="dot"), layer="below")
+
     coincident = details.get((predicted_bloom, predicted_visc))
     figure.add_scatter(x=[predicted_bloom], y=[predicted_visc], mode="markers",
                        name="配方预测", marker=dict(symbol="diamond", size=12, color="#BD492B",

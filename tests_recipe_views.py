@@ -11,6 +11,7 @@ from src.demo_examples import demo_order
 from src.excel_io import export_multi_plan_excel, export_result_excel
 from src.milp_engine import run_optimization_pipeline
 from src.recipe_charts import batch_comparison_html, quality_map
+from src.production_form import export_simulated_production_form
 
 
 class RecipeViews(unittest.TestCase):
@@ -61,6 +62,14 @@ class RecipeViews(unittest.TestCase):
         self.assertGreater(chart.layout.yaxis.range[1], 2.9)
         self.assertAlmostEqual(by_name["配方预测"].x[0], 230)
         self.assertAlmostEqual(by_name["配方预测"].y[0], 2.85)
+        def links(chart):
+            return {(s.x0, s.y0, s.x1, s.y1) for s in chart.layout.shapes if s.type == "line" and s.layer == "below"}
+        self.assertEqual(links(chart), {(200, 2.7, 230, 2.85), (240, 2.9, 230, 2.85)})
+        partial = replace(req, omitted_quality_bounds=["visc_target"])
+        self.assertEqual(links(quality_map(self.pool, partial, sol, selected_only=True)),
+                         {(200, 2.7, 230, 2.7), (240, 2.9, 230, 2.9)})
+        ranges = replace(req, omitted_quality_bounds=["visc_target", "bloom_target"])
+        self.assertFalse(links(quality_map(self.pool, ranges, sol, selected_only=True)))
         overlap = replace(sol, items=[first, replace(second, bloom=200, viscosity=2.7)])
         bubble = quality_map(self.pool, req, overlap, selected_only=True).data[0]
         self.assertEqual(list(bubble.marker.size), [1000])
@@ -72,6 +81,30 @@ class RecipeViews(unittest.TestCase):
         no_targets = batch_comparison_html(replace(req, disabled_quality=["bloom", "visc"]), sol)
         self.assertNotIn('class="bc-target"', no_targets)
         self.assertEqual(no_targets.count("本单未设置目标"), 2)
+
+    def test_simulated_production_form_tracks_selection_and_preserves_footer(self):
+        item = self.sol.items[0]
+        for count in (1, 6, 8, 20):
+            items = [replace(item, batch_id=f"=LOT-{n}", used_kg=100, qty_display="100/777",
+                             pieces_count=1, split_taken_kg=100, order_remark="100（777）") for n in range(count)]
+            sol = replace(self.sol, items=items, total_kg=100*count)
+            req = replace(self.req, target_weight_kg=sol.total_kg, disabled_quality=["visc"],
+                          effective_field_sources={"pack_spec":"USER_EXPLICIT"})
+            ws = load_workbook(BytesIO(export_simulated_production_form(req,sol))).active
+            end = 22 + max(0, count-6)
+            self.assertEqual(ws["D3"].value, "NO:RSOP-MD-014A2")
+            self.assertEqual(ws["D6"].value, f"{4*count}袋；共{100*count}Kg")
+            self.assertTrue(all(ws[a].value is None for a in ("D5","F5","B7","E7","E10")))
+            for n in range(count):
+                self.assertEqual(ws.cell(10+n,1).data_type,"s")
+                self.assertEqual(tuple(ws.cell(10+n,c).value for c in (1,2,3,6)),(f"=LOT-{n}","100/777",1,"100（777）"))
+            self.assertEqual(ws.cell(end-5,2).value, 100*count)
+            self.assertEqual(ws.cell(end-4,1).value, "操作要点")
+            self.assertIn(f"B{end-4}:F{end-4}", {str(m) for m in ws.merged_cells.ranges})
+            self.assertEqual(ws.cell(end,5).value,"磨粉确认/日期：")
+            self.assertIn("模拟单",ws.cell(end-1,2).value)
+        with self.assertRaises(ValueError):
+            export_simulated_production_form(self.req,replace(self.sol,is_feasible_strict=False))
 
     def test_excel_projections(self):
         audit = load_workbook(BytesIO(export_result_excel(self.req, self.pool, self.report)))

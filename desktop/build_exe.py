@@ -48,7 +48,7 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     files = [PROJECT / name for name in (
         "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py",
         "blend_tool.py", "history_windows.py", "learn_history.py", "src/history_profiles.json", "README.md", "requirements.txt",
-        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html",
+        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
     for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
@@ -86,6 +86,7 @@ def main() -> None:
                 bundle.write(ARCHIVED_REPLAY, ARCHIVED_REPLAY.relative_to(PROJECT))
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
+            bundle.write(PROJECT / "src" / "production_form.xlsx", "src/production_form.xlsx")
             for path in sorted((PROJECT / "src").glob("*.py")):
                 bundle.write(path, f"src/{path.name}")
             bundle.write(PROJECT / ".streamlit" / "config.toml", ".streamlit/config.toml")

@@ -32,6 +32,7 @@ from src.agent_tools import SELECT, build_order_request, make_solve_call, solve_
 from src.capacity_view import capacity_input, render_capacity_limits, render_capacity_review, render_capacity_result
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
+from src.production_form import export_simulated_production_form
 from src.history_habits import history_profile
 from src.recipe_output import ingredient_rows, quality_rows_for_sheet
 from src.recipe_charts import batch_comparison_html, quality_map
@@ -620,7 +621,7 @@ else:
             st.caption("可用库存单价未齐，本单已跳过成本比较。库存表支持「单价（元/kg）」列。")
         if sol_active.solve_status == "FEASIBLE_TIME_LIMIT" or sol_active.strategy_code == "feasible_only":
             st.caption("本单条件已满足，限时内尚未确认全部排序目标的最优值。")
-    dl_col = st.container()
+    dl_col, form_col = st.columns(2)
     multi_excel_bytes = st.session_state["multi_plan_excel_bytes"]
     with dl_col:
         st.download_button(
@@ -632,9 +633,14 @@ else:
             use_container_width=True,
         )
 
+    form_col.download_button("下载当前方案的模拟生产单", export_simulated_production_form(req, sol_active),
+                             file_name=f"模拟生产单_方案{active_plan_idx+1}.xlsx",
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             width="stretch", on_click="ignore")
     if not {"bloom", "visc"}.intersection(req.disabled_quality):
         st.subheader("入选半成品的冻力与粘度")
-        st.caption("蓝色圆点越大，投料越多。绿色框是成品允许范围，橙色菱形是按投料量加权后的混配位置。指向圆点可查看批号和用量。")
+        guide = "虚线从各批连到订单指定的目标。" if not {"bloom_target", "visc_target"}.issubset(req.omitted_quality_bounds) else ""
+        st.caption(f"蓝点越大，投料越多。{guide}绿框是成品允许范围，橙色菱形是混配预测。指向蓝点可查看批号和用量。")
         st.plotly_chart(quality_map(pool, req, sol_active, selected_only=True), width="stretch",
                         key=f"quality_map_{sol_active.solution_id}", config={"displaylogo": False, "scrollZoom": False})
     with st.expander("查看各批投料与指标明细"):
