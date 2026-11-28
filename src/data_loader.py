@@ -197,6 +197,7 @@ class BatchItem:
     imputed_fields: List[str] = field(default_factory=list)
     so2_source_header: str = ""
     so2_source_value: str = ""
+    unit_cost_per_kg: Optional[float] = None
     unresolved_safety_readings: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -271,7 +272,11 @@ class BlendRequest:
     disabled_quality: List[str] = field(default_factory=list)
     preferred_strategies: List[str] = field(default_factory=list)
 
+    precision_targets: List[str] = field(default_factory=list)
+    use_history_preference: bool = False
+
     # 审计元数据（不属于外部业务输入白名单）
+    omitted_quality_bounds: List[str] = field(default_factory=list)
     auto_completed_fields: List[str] = field(default_factory=list)
     effective_field_sources: Dict[str, str] = field(default_factory=dict)
     parse_errors: List[str] = field(default_factory=list)
@@ -282,8 +287,14 @@ class BlendRequest:
 
     def canonical_business_dict(self) -> Dict[str, Any]:
         d = asdict(self)
-        for meta_k in ("auto_completed_fields", "effective_field_sources", "parse_errors", "unknown_spec_missing_core"):
+        for meta_k in ("omitted_quality_bounds", "auto_completed_fields", "effective_field_sources", "parse_errors", "unknown_spec_missing_core"):
             d.pop(meta_k, None)
+        for omitted in self.omitted_quality_bounds:
+            d.pop(omitted, None)
+        if self.preferred_strategy != "customer_priority" and not self.precision_targets:
+            d.pop("precision_targets")
+        if self.preferred_strategy != "customer_priority" and not self.use_history_preference:
+            d.pop("use_history_preference")
         if self.recipe_only:
             for name in list(d):
                 metric = name.removesuffix("_target").removesuffix("_min").removesuffix("_max")
@@ -294,7 +305,8 @@ class BlendRequest:
             spec_defaults = SPEC_KNOWLEDGE_BASE.get(self.spec, {})
             for name in ("peroxide_max", "chromium_max", "batch_so2_max", "batch_moisture_max",
                          "batch_trans_450_min", "allow_pending_micro", "allow_unmeasured_safety"):
-                if d[name] == spec_defaults.get(name, self.__dataclass_fields__[name].default):
+                neutral = {"batch_moisture_max": 100., "batch_trans_450_min": 0.}
+                if d[name] == neutral.get(name, spec_defaults.get(name, self.__dataclass_fields__[name].default)):
                     d.pop(name)
         else:
             d.pop("recipe_only")
@@ -305,18 +317,25 @@ class BlendRequest:
         return d
 
 
-INTERNAL_META_FIELDS = {"auto_completed_fields", "effective_field_sources", "parse_errors", "unknown_spec_missing_core"}
+INTERNAL_META_FIELDS = {"omitted_quality_bounds", "auto_completed_fields", "effective_field_sources", "parse_errors", "unknown_spec_missing_core"}
 ALLOWED_REQUEST_FIELDS = set(BlendRequest.__dataclass_fields__.keys()) - INTERNAL_META_FIELDS
 
 
 def compute_inventory_snapshot_hash(pool: List[BatchItem]) -> str:
     payload = [asdict(batch) for batch in pool]
+    for record in payload:
+        if record["unit_cost_per_kg"] is None:
+            record.pop("unit_cost_per_kg")
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def compute_request_id(req: BlendRequest, snapshot_hash: str) -> str:
     raw = json.dumps(req.canonical_business_dict(), ensure_ascii=False, sort_keys=True, default=str) + "|" + snapshot_hash
+    modes = req.preferred_strategies or [req.preferred_strategy]
+    if ("historical_recipe" in modes or ("customer_priority" in modes and req.use_history_preference)) and isinstance(req.target_weight_kg, int):
+        from .history_habits import history_profile
+        raw += "|" + json.dumps(history_profile(req.spec, req.target_weight_kg), sort_keys=True)
     return "REQ-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12].upper()
 
 
@@ -585,6 +604,8 @@ def parse_inventory_dataframe(
     c_imp = find_col(["杂质"])
     c_rem = find_col(["备注"])
     c_demo_flag = find_col(["演示重建标记"])
+    price_names = {"单价(元/kg)", "单价（元/kg）", "单价元/kg", "unit_cost_per_kg"}
+    c_price = next((i for i, name in enumerate(col_names) if re.sub(r"\s+", "", name).lower() in price_names), None)
     c_unit_id = find_col(["库位编码", "库存单元ID", "storage_unit_id"])
 
     raw_records: List[Dict[str, Any]] = []
@@ -630,7 +651,16 @@ def parse_inventory_dataframe(
             if raw and _to_float(raw) is None and raw not in ("-", "—", "无", "未检出", "待检", "△", "Δ", "未检", "待确认"):
                 unresolved[key] = raw
 
+        price = None
+        if _raw_txt(c_price):
+            try:
+                price = float(_raw_txt(c_price))
+                if not math.isfinite(price) or price < 0:
+                    raise ValueError
+            except ValueError:
+                raise ValueError(f"库存第 {int(df_i)+row_offset} 行的单价须填写非负元/kg，未知可留空。") from None
         raw_records.append({
+            "unit_cost_per_kg": price,
             "source_row": int(df_i) + row_offset,
             "storage_unit_id": _raw_txt(c_unit_id),
             "batch_id": str(bid).strip(),
@@ -764,6 +794,7 @@ def parse_inventory_dataframe(
             bag_mismatch=r["bag_mismatch"],
             bag_mismatch_note=r["bag_mismatch_note"],
             is_reconstructed_demo=r["is_reconstructed_demo"],
+            unit_cost_per_kg=r["unit_cost_per_kg"],
             so2_source_header=r["so2_source_header"], so2_source_value=r["so2_source_value"],
             unresolved_safety_readings=r["unresolved_safety_readings"],
             missing_safety_fields=missing_safety,
@@ -777,6 +808,7 @@ def parse_inventory_dataframe(
 # ============================================================================
 CORE_UNKNOWN_SPEC_REQUIRED = ("bloom_min", "bloom_max", "bloom_target", "visc_min", "visc_max", "visc_target")
 STRATEGY_LABELS = {
+    "customer_priority": "按客户优先级",
     "historical_recipe": "参考历史配料习惯",
     "feasible_only": "仅满足已启用条件",
     "uniform_weights": "各批投料重量尽量一致",
@@ -806,6 +838,8 @@ def strategy_validation_errors(req: BlendRequest) -> List[str]:
         from .history_habits import history_profile
         if history_profile(req.spec, req.target_weight_kg) is None:
             errors.append("此规格和订单重量没有可用的历史配料样本，请选择其他策略。")
+    if any(q not in ("bloom", "visc") or q in req.disabled_quality for q in req.precision_targets):
+        errors.append("精度目标需要选择已启用的冻力或粘度。")
     if req.preferred_strategy not in VALID_STRATEGIES:
         errors.append(
             f"偏好策略 `preferred_strategy` 值 `{req.preferred_strategy}` 非法，允许值为 {list(VALID_STRATEGIES)}。"

@@ -17,6 +17,7 @@ from .search_trace import SearchTrace, lot_mix
 
 # Defaults for a fixed production order (including its free-text tonnage) do not describe capacity.
 FIXED_ORDER_FIELDS = {
+    "precision_targets", "use_history_preference",
     "target_weight_kg",
     "weight_overflow_kg",
     "preferred_strategy",

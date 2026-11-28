@@ -375,7 +375,7 @@ def _show_relaxations(report):
 
 def _empty_order():
     _apply_request_settings(apply_spec_defaults({"spec": "220BL"}))
-    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, task_mode=ORDER_MODE, cfg_history_enabled=True,
+    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, cfg_plan_limit=1, cfg_precise_bloom=True, cfg_precise_visc=True, task_mode=ORDER_MODE, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None, capacity_result=None,
                             cfg_preferred_strategy="feasible_only", cfg_preferred_strategies=[])
 
@@ -421,49 +421,17 @@ def _render_upload(pool: List[BatchItem]) -> None:
         key="wiz_upload", on_change=_read_uploaded_inventory,
         help="只读取第一张工作表，请将半成品库存放在最左侧。",
     )
-    checks = st.session_state.get("upload_checks", [])
-    error = st.session_state.get("inventory_upload_error")
-    if checks or error:
-        st.progress(len(checks) / 5, text=f"库存格式检查 · {len(checks)}/5 项已完成")
-        with st.expander("查看格式检查详情", expanded=True):
-            for detail in checks:
-                st.write("✓ " + detail)
-            if error:
-                st.error(error)
+    if st.session_state.get("inventory_upload_error"):
+        st.error(st.session_state["inventory_upload_error"])
     if not pool:
-        st.info("首次演示可上传随包的《演示用半成品库存表.xlsx》，然后选择「套用选材对照订单」。")
+        st.caption("读取第一张工作表。首次试用可选择随包的《演示用半成品库存表.xlsx》。")
         return
-    name = st.session_state["inventory_file_name"]
-    st.caption(f"数据来源 · {name}（第一张工作表）")
-    demo_rows = [b for b in pool if b.is_reconstructed_demo]
-    a, b_col, c = st.columns(3)
-    a.metric("已读取库存", f"{len(pool)} 条")
-    b_col.metric("库存结余", f"{sum(b.stock_kg for b in pool):,} kg")
-    c.metric("其中标记为演示的库存", f"{sum(b.stock_kg for b in demo_rows):,} kg", help=f"{len(demo_rows)} 条记录带演示标记。")
-    rows = []
-    for b in pool:
-        status = "不一致 / 缺失" if b.bag_mismatch else (b.bag_mismatch_note or "一致")
-        rows.append({"批号": b.batch_id, "演示标记": "是" if b.is_reconstructed_demo else "否", "皮种": b.source, "结余 (kg)": b.stock_kg,
-                     "原表袋重": b.bags_raw, "解析袋重 (kg)": " + ".join(map(str, b.bags)),
-                     "冻力 (g)": b.bloom, "粘度 (mPa·s)": b.viscosity, "袋重核对": status})
-    frame = pd.DataFrame(rows)
-    def check_color(value):
-        if value == "不一致 / 缺失":
-            return "background-color: #ffdddd; color: #882222"
-        if value in ("一致", "唯一剩余袋组合与结余一致"):
-            return "background-color: #dcfce7; color: #14532d"
-        return "background-color: #fff1c2; color: #724400"
-    st.dataframe(frame.style.map(check_color, subset=["袋重核对"]), hide_index=True, width="stretch")
-    st.caption("绿色表示已核对，黄色表示按演示记录重建，红色表示袋重缺失或与结余不符。")
-    fig = go.Figure()
-    for flag, label, color, symbol in (("否", "未标记为演示", "#2563eb", "circle"), ("是", "演示记录", "#b65a13", "diamond")):
-        group = frame[frame["演示标记"] == flag]
-        if not group.empty:
-            fig.add_scatter(x=group["冻力 (g)"], y=group["粘度 (mPa·s)"], text=group["批号"],
-                            name=label, mode="markers", marker=dict(size=10, color=color, symbol=symbol),
-                            hovertemplate="%{text}<br>冻力 %{x} g<br>粘度 %{y} mPa·s<extra></extra>")
-    fig.update_layout(title="库存冻力与粘度分布", xaxis_title="冻力 (g)", yaxis_title="勃氏粘度 (mPa·s)", height=330)
-    st.plotly_chart(fig, width="stretch")
+    st.success(f"{st.session_state['inventory_file_name']} · {len(pool)} 条库存 · 共 {sum(b.stock_kg for b in pool):,} kg")
+    with st.expander("核对库存明细"):
+        st.dataframe([{"批号": b.batch_id, "皮种": b.source, "结余 (kg)": b.stock_kg,
+                       "冻力 (g)": b.bloom, "粘度 (mPa·s)": b.viscosity,
+                       "袋重核对": b.bag_mismatch_note or ("需核对" if b.bag_mismatch else "一致")}
+                      for b in pool], hide_index=True, width="stretch")
 
 
 def _go_to_step(step: int) -> None:
@@ -512,7 +480,7 @@ GROUPS = {
     "投料与主指标": {"weight_overflow_kg": "允许多投 (kg)", "bloom": "冻力 (g)", "visc": "勃氏粘度 (mPa·s)"},
     "质量指标": {"bloom_spread": "批间冻力极差", "trans_450": "450 nm 透光率下限 (%)", "trans_620": "620 nm 透光率下限 (%)", "color": "色泽上限", "moisture": "水分上限 (%)", "black": "黑点上限", "fiber": "纤维上限", "ph": "pH 范围", "cond": "电导率上限", "visc_drop": "粘度降上限 (%)"},
     "批次与作业": {"min_batches": "至少使用批次", "max_weight_spread_kg": "批间投料量差上限 (kg)", "demo_share_max": "演示批次合计占比上限 (%)", "max_batches": "最多使用批次", "max_split_bags": "最多拆袋数", "min_use_kg": "单批起配量 (kg)", "min_split_kg": "最小拆取和留存 (kg)", "locked_batches": "必选批次", "excluded_batches": "禁用批次", "allowed_sources": "允许皮种", "use_calibration": "启用皮种校准", "allow_tail_full_clear": "允许尾料整批清仓"},
-    "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k not in ("feasible_only", "historical_recipe")},
+    "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k not in ("feasible_only", "historical_recipe", "customer_priority")},
 }
 NUMERIC_FIELDS = {
     "min_batches": ("min_batches", 1, 40, 1),
@@ -576,6 +544,14 @@ def _metric_editor(metric, label):
     fmt = "%.2f" if metric == "bloom" else "%.4f"
     st.slider(label+" · 允许范围", 0., max(350. if metric=="bloom" else 8., hi), step=step, format=fmt, key="range_"+metric,
               on_change=_change_metric, args=(metric,"range"))
+    if state["task_mode"] == ORDER_MODE and not state["cfg_preferred_strategies"]:
+        flag = "cfg_precise_" + metric
+        switch = "precise_" + metric
+        state[switch] = state.get(flag, True)
+        def toggle_precision():
+            state[flag] = state[switch]
+        if not st.checkbox("优先贴近目标值", key=switch, on_change=toggle_precision):
+            return
     a,b = st.columns(2)
     a.number_input("目标 · "+label, min_value=0., step=step, format=fmt, key="center_"+metric, on_change=_change_metric, args=(metric,"target"))
     b.number_input("允许误差 ±", min_value=0., step=step, format=fmt, key="error_"+metric, on_change=_change_metric, args=(metric,"error"),
@@ -637,8 +613,8 @@ def _render_history_default():
     state["history_switch"] = state["cfg_history_enabled"]
     st.checkbox("参考历史配料习惯", key="history_switch", on_change=_sync_history_switch)
     n = profile["batches"][1]
-    st.caption(f"{spec} · {kg:,} kg 有 {profile['n']} 单历史记录。优先接近 {n:g} 批，"
-               f"批数同样接近时，优先选择批间投料差在 {profile['spread'][2]:,.2f} kg 以内的方案。")
+    st.caption(f"{spec} · {kg:,} kg 有 {profile['n']} 单历史记录。历史中位数 {n:g} 批，"
+               f"同等精度、成本与批数时，参考批间投料差 {profile['spread'][2]:,.2f} kg 以内的方案。")
 
 
 def _sync_history_switch():
@@ -659,9 +635,18 @@ def _render_options(pool, capacity_mode):
     categories = [k for k in GROUPS if k != "优化策略" or not capacity_mode]
     category = st.radio("配料条件", categories, horizontal=True, key="option_category")
     choices = {k: v for k, v in GROUPS[category].items() if not capacity_mode or k != "weight_overflow_kg"}
-    left, right = st.columns(2)
-    for i, (key, label) in enumerate(choices.items()):
-        with (left if i % 2 == 0 else right).container(border=True):
+    common = {
+        "批次与作业": ("max_weight_spread_kg","min_batches","max_batches","min_use_kg"),
+        "优化策略": ("compact_batch","min_sources","uniform_weights"),
+    }.get(category, tuple(choices))
+    visible = [k for k in choices if k in common or k in state["enabled_options"]]
+    normal_cols = st.columns(2)
+    more = [k for k in choices if k not in visible]
+    extra_cols = st.expander("更多可选条件").columns(2) if more else []
+    for i, key in enumerate(visible + more):
+        label = choices[key]
+        columns = normal_cols if key in visible else extra_cols
+        with columns[i % 2].container():
             active = key in state["enabled_options"]
             st.button(("✓ " if active else "＋ ") + label, key=("remove_" if active else "add_") + key,
                       on_click=_toggle_option, args=(key,), type="primary" if active else "secondary")
@@ -757,9 +742,14 @@ def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> 
             setattr(req, field, neutral)
     req.use_calibration = "use_calibration" in enabled
     req.allow_tail_full_clear = "allow_tail_full_clear" in enabled
-    if (not capacity and not req.preferred_strategies and st.session_state["cfg_history_enabled"]
-            and history_profile(req.spec, req.target_weight_kg)):
-        req.preferred_strategy = "historical_recipe"
+    req.batch_moisture_max, req.batch_trans_450_min = 100., 0.
+    req.precision_targets = [q for q in ("bloom", "visc") if q in enabled and st.session_state.get("cfg_precise_"+q, True)]
+    if "allowed_sources" in enabled and not req.allowed_sources:
+        req.parse_errors.append("已启用允许皮种，请至少选择一种，或取消该条件。")
+    if not capacity and not req.preferred_strategies:
+        req.preferred_strategy = "customer_priority"
+        req.omitted_quality_bounds = [q+"_target" for q in ("bloom","visc") if q in enabled and q not in req.precision_targets]
+        req.use_history_preference = bool(st.session_state["cfg_history_enabled"] and history_profile(req.spec, req.target_weight_kg))
     return req
 
 
@@ -789,22 +779,10 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
             view = st.radio("查看质量指标", ["逐批对照", "全库存分布"], horizontal=True,
                             label_visibility="collapsed", key="quality_map_view")
         if view == "逐批对照":
-            st.caption("圆点代表各批半成品，菱形代表混配预测。绿色竖线是目标，绿带是成品允许范围。")
+            st.caption("圆点表示半成品，菱形表示混配预测，绿带表示订单允许范围。填写的目标值以竖线标出。")
             st.html(batch_comparison_html(req, sol))
         else:
             st.plotly_chart(quality_map(pool, req, sol), width="stretch", key="recipe_quality_chart")
-
-    st.markdown("#### 入选批次的重量占比")
-    fig_pie = go.Figure(go.Pie(labels=labels, values=amounts, hole=0.60, sort=False,
-                               textinfo="percent", textposition="inside",
-                               marker=dict(line=dict(width=2, color="white")),
-                               hovertemplate="%{label}<br>%{value:,} kg · %{percent}<extra></extra>"))
-    fig_pie.add_annotation(text=f"<b>{sol.total_kg:,} kg</b><br>{len(ranked)} 批", showarrow=False,
-                           x=0.5,y=0.5,font=dict(size=19,color="#244650"))
-    fig_pie.update_layout(height=390, colorway=["#287B76","#496D8C","#D59C51","#7C7297","#89AEA2","#9B756C"],
-                          margin=dict(l=22,r=22,t=16,b=48),
-                          legend=dict(orientation="h",x=0.5,xanchor="center",y=-0.06))
-    st.plotly_chart(fig_pie, width="stretch", key="recipe_share_chart")
 
     with st.expander("车间领料明细"):
         for idx_i, it in enumerate(sol.items, 1):
@@ -860,7 +838,7 @@ if capacity_mode:
     current_result = bool(cap_call and saved_capacity and saved_capacity[0] == cap_call)
 else:
     current_result = req is not None and state.get("last_req_sig") == req.to_dict()
-step_titles = ("上传库存 Excel", "填写配料要求", "算法求解", "结果展示")
+step_titles = ("库存", "订单要求", "核对条件", "配方结果")
 requested_step = None
 
 for step, (column, title) in enumerate(zip(st.columns(4), step_titles), 1):
@@ -878,9 +856,6 @@ if cur_step != 2 and requested_step is not None and requested_step != cur_step:
     _go_to_step(requested_step)
 
 if cur_step == 1:
-    archived_replay = Path(ROOT_DIR, "演示交付", "求解过程交互回放.html")
-    if archived_replay.is_file() and st.toggle("观看样例库存的 16 步配方演进", key="preview_evolution"):
-        st.iframe(archived_replay.read_text(encoding="utf8"), height="content", alt="样例库存的历史求解回放")
     _render_upload(pool)
     if pool:
         if st.button("下一步 · 填写配料要求", key="open_conditions", type="primary"):
@@ -900,17 +875,17 @@ elif cur_step == 2:
             st.caption("限定冻力和粘度，每套最多投 1,000 kg，看看同一份库存可以安排几套。")
             st.button("套用窄区间产量示例", on_click=_apply_capacity_example, key="capacity_example")
     else:
+        st.caption("先满足订单参数，再依次比较目标偏差、原料总成本和入选批数。成本按可用库存的元/kg 单价计算。")
         with st.container(border=True):
             state["order_spec_picker"] = state["cfg_spec"]
             st.selectbox("订单规格", list(SPEC_KNOWLEDGE_BASE), key="order_spec_picker", on_change=_sync_spec)
             _render_target()
             _render_history_default()
-        with st.expander("试用选材对照订单"):
+        with st.expander("示例订单"):
             st.caption("精确投入 3,000 kg，选 2–4 批，批间投料量最多相差 100 kg。比较少用皮种、少用批次和均匀投料。")
             if st.button("套用选材对照订单", key="demo_selection"):
                 _apply_request_settings(material_selection_order(), ("bloom", "visc", *SELECTION_FIELDS))
                 st.rerun()
-        with st.expander("其他示例 · 可行性与取料边界"):
             available = any(b.batch_id == DEMO_BATCH and sorted(b.bags)==[768,777] and not b.bag_mismatch for b in pool)
             st.caption(f"同一批次 {DEMO_BATCH} 有 768 kg 和 777 kg 两袋。选择一种订单，再到算法求解页核对条件。")
             if not available:
@@ -926,6 +901,10 @@ elif cur_step == 2:
                     st.rerun()
     st.caption("按需添加质量和选材条件。带 ✓ 的选项会参与本次计算，再点一次可取消。")
     _render_options(pool, capacity_mode)
+    if not capacity_mode and not state["cfg_preferred_strategies"]:
+        with st.expander("备选方案"):
+            state["cfg_plan_limit"] = st.number_input("最多返回几套定量配方", 1, MAX_DEMO_PLANS,
+                                                       value=state.get("cfg_plan_limit", 1), step=1)
     if state["enabled_options"] or ready or capacity_mode:
         st.button("重填订单", key="clear_requirements", on_click=_empty_order)
 
@@ -934,7 +913,12 @@ elif cur_step == 2:
     if requested_step is not None and requested_step != cur_step:
         _go_to_step(requested_step)
 
-    if st.button("下一步 · 算法求解", key="review_conditions", type="primary"):
+    action, review = st.columns(2)
+    if action.button("测算库存可配量" if capacity_mode else "生成配方单", key="solve_order_now", type="primary",
+                     disabled=bool(cap_problem) if capacity_mode else not ready):
+        state["solve_now"] = True
+        _go_to_step(3)
+    if review.button("核对本单条件", key="review_conditions"):
         _go_to_step(3)
 
 elif cur_step == 3:
@@ -960,13 +944,14 @@ elif cur_step == 3:
     for col, (name, value) in zip(st.columns(len(metrics)), metrics):
         col.metric(name, value)
     st.write("求解策略 · " + "、".join(STRATEGY_LABELS[mode] for mode in chosen_modes))
-    if "historical_recipe" in chosen_modes:
+    if req.use_history_preference or "historical_recipe" in chosen_modes:
         profile = history_profile(req.spec, req.target_weight_kg)
         st.caption(f"参考 {profile['n']} 单 {req.spec} 历史配方 · 常用 {profile['batches'][1]:g} 批"
                    f" · 批间投料差参考上限 {profile['spread'][2]:,.2f} kg")
     if req.max_weight_spread_kg is not None:
         st.write(f"选材条件 · 使用 {req.min_batches}–{req.max_batches} 批，所有入选批次的最大投料量 − 最小投料量 ≤ {req.max_weight_spread_kg:,} kg。")
-    call = make_solve_call(req.canonical_business_dict(), compute_inventory_snapshot_hash(pool), MAX_DEMO_PLANS)
+    limit = state.get("cfg_plan_limit", 1) if chosen_modes == ["customer_priority"] else MAX_DEMO_PLANS
+    call = make_solve_call(req.canonical_business_dict(), compute_inventory_snapshot_hash(pool), limit)
     with st.expander("查看算法实际输入"):
         labels = {"bloom":"冻力", "visc":"勃氏粘度", **GROUPS["质量指标"]}
         render_model(req, labels, pool)
@@ -977,7 +962,8 @@ elif cur_step == 3:
 
     if req.parse_errors:
         st.error("；".join(req.parse_errors))
-    if st.button("开始计算", key="start_solve", type="primary", disabled=bool(req.parse_errors)):
+    direct = state.pop("solve_now", False)
+    if (st.button("开始计算", key="start_solve", type="primary", disabled=bool(req.parse_errors)) or direct) and not req.parse_errors:
         with st.spinner("正在校验约束并求解配方 · 整单计算预算 20 秒…", show_time=True):
             report = run_with_live_progress(solve_call, pool, call)
         st.session_state.update(
@@ -1031,9 +1017,8 @@ else:
         if req.max_weight_spread_kg is not None or "uniform_weights" in req.preferred_strategies:
             weights = top_sol.lot_weights_kg.values()
             metrics.append(("批间最大投料差", f"{max(weights)-min(weights):,} kg"))
-        for check in top_sol.qa_checks:
-            if check.metric_key in ("bloom", "viscosity"):
-                metrics.append((check.metric_name, f"{check.predicted_value:.8g} {check.unit}"))
+        if "material_cost" in top_sol.ranking_objectives:
+            metrics.append(("预计原料成本", f"¥{top_sol.ranking_objectives['material_cost']:,.2f}"))
         for col, (label, value) in zip(st.columns(len(metrics)), metrics):
             col.metric(label, value)
     elif report.pipeline_status == "INFEASIBLE_ELASTIC":
@@ -1076,9 +1061,7 @@ else:
         if rows:
             st.markdown("#### 同一订单的选材对照")
             st.dataframe(rows, hide_index=True, width="stretch")
-    render_replay(report.to_agent_dict())
     _show_relaxations(report)
-    _render_agent_result(report)
 
     # 诊断报告与可行方案使用不同的展示区域。
     if not report.is_strictly_feasible or not report.solutions:
@@ -1092,44 +1075,31 @@ else:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
             )
+        _render_agent_result(report)
         st.stop()
 
     # 2. 当前方案排序展示区（支持最多 5 套方案清晰分排展示，保证大字号无挤压）
-    st.subheader(f"计算结果（{len(report.solutions)} 套）")
-    st.caption(f"按所选策略排序，共找到 {report.candidate_count} 个不同候选。")
-    strategies = req.preferred_strategies or [req.preferred_strategy]
-    st.caption("所选策略 · " + "、".join(STRATEGY_LABELS.get(strategy, strategy) for strategy in strategies))
-    if not st.session_state.get("demo_output_saved"):
-        st.info("本地搭配表未更新，可直接下载本次结果。")
-
     ids = [solution.solution_id for solution in report.solutions]
     active_plan_idx = ids.index(top_sol.solution_id)
     sol_active = top_sol
-    for start in range(0, len(ids), 3):
-        for offset, column in enumerate(st.columns(3)):
-            index = start + offset
-            if index >= len(ids):
-                break
-            sol = report.solutions[index]
-            with column.container(border=True):
-                st.button(f"方案 {index+1} · {sol.strategy_name.split('·')[-1].strip()}",
-                          key=f"select_plan_{index+1}", width="stretch",
-                          type="primary" if index == active_plan_idx else "secondary",
-                          on_click=st.session_state.update, args=({"selected_sol_id": sol.solution_id},))
-                if "min_pieces" in sol.matched_strategies or "min_partial_batches" in sol.matched_strategies or sol.strategy_code in ("min_pieces", "min_partial_batches"):
-                    partial = sol.partial_batch_count
-                    st.caption(f"领用 {sol.total_pieces} 件 · 领后有余量 {partial} 批")
-                st.write(f"{sol.total_kg:,} kg · {sol.batch_count} 批")
-                scope = "备选空间 · " if sol.objective_scope == "DIVERSE_CANDIDATE_REGION" else ""
-                amounts = sol.lot_weights_kg.values()
-                st.caption(scope + f"{len({it.source for it in sol.items})} 种皮种 · 批间最大相差 {max(amounts)-min(amounts):,} kg")
-    st.markdown(f"#### 当前查看 · 方案 {active_plan_idx+1}")
+    if len(ids) > 1:
+        st.selectbox("查看配方", ids, index=active_plan_idx, key="plan_picker",
+                     format_func=lambda k: f"方案 {ids.index(k)+1} · {report.solutions[ids.index(k)].batch_count} 批",
+                     on_change=lambda: state.update(selected_sol_id=state["plan_picker"]))
+    st.subheader("配方单")
+    st.dataframe(ingredient_rows(req, sol_active), hide_index=True, width="stretch")
+    if sol_active.qa_checks:
+        st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")
+    if "customer_priority" in (req.preferred_strategies or [req.preferred_strategy]):
+        if "material_cost" not in sol_active.ranking_objectives:
+            st.caption("可用库存单价未齐，本单已跳过成本比较。库存表支持「单价（元/kg）」列。")
+        if sol_active.solve_status == "FEASIBLE_TIME_LIMIT" or sol_active.strategy_code == "feasible_only":
+            st.caption("本单条件已满足，限时内尚未确认全部排序目标的最优值。")
     dl_col = st.container()
     multi_excel_bytes = st.session_state["multi_plan_excel_bytes"]
     with dl_col:
-        st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
         st.download_button(
-            label=f"📥 下载产物搭配 Excel（{len(report.solutions)} 个方案 Sheet）",
+            label="下载配方单 Excel",
             data=multi_excel_bytes,
             file_name="产物搭配方案输出.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1137,30 +1107,8 @@ else:
             use_container_width=True,
         )
 
-    # 排序对比明细表
-    with st.expander("📊 展开多方案排序指标横向对照表", expanded=False):
-        rank_rows = []
-        for idx_r, s in enumerate(report.solutions, 1):
-            rank_rows.append({
-                "推荐排序": f"第 {idx_r} 位",
-                "方案策略": s.strategy_name,
-                **{STRATEGY_LABELS[mode] + " · 排序值": score for mode, score in s.ranking_objectives.items()},
-                "总重 (kg)": s.total_kg, "入选批次": s.batch_count,
-                **{f"{c.metric_name} ({c.unit})": c.predicted_value for c in s.qa_checks},
-            })
-        st.dataframe(pd.DataFrame(rank_rows), use_container_width=True, hide_index=True)
-
-    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-
-    tabs = ["方案组成", "配方单"]
-    if sol_active.qa_checks:
-        tabs.append("本单指标")
-    panels = st.tabs(tabs)
-    with panels[0]:
+    with st.expander("查看选中半成品与目标的关系"):
         _render_composition_visuals(pool, req, sol_active)
-    with panels[1]:
-        st.markdown(f"#### 方案 {active_plan_idx + 1} · 投料明细")
-        st.dataframe(ingredient_rows(req, sol_active), hide_index=True, width="stretch")
-    if sol_active.qa_checks:
-        with panels[2]:
-            st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")
+    with st.expander("查看求解过程"):
+        render_replay(report.to_agent_dict())
+        _render_agent_result(report)

@@ -50,13 +50,15 @@ def quality_rows(req):
 
     rows = []
     for key, (label, unit, output) in METRICS.items():
-        fields = bounds[key]
+        fields = [f for f in bounds[key] if f not in req.omitted_quality_bounds]
         active = key not in req.disabled_quality
         permanent = key in ("so2", "chromium")
         limits = [getattr(req, k) for k in fields]
         if permanent:
             limits[0] = min(limits[0], STATUTORY_SAFETY_CEILINGS[fields[0]])
-        if len(fields) == 2:
+        if not fields:
+            rule = "仅优化目标值"
+        elif len(fields) == 2:
             rule = f"{limits[0]:g} ≤ 值 ≤ {limits[1]:g}"
         else:
             relation = "≥" if fields[0].endswith("_min") else "≤"
@@ -163,6 +165,7 @@ def _render_admission(req, pool, eligible, reasons, blocks, warnings):
 def objective_formula(mode, req):
     W = req.target_weight_kg
     simple = {
+        "customer_priority": r"\operatorname{lexmin}\; (E,\ \sum_i p_i x_i,\ |S|,\ H)",
         "historical_recipe": r"\min\;\left||S|-N_{50}\right|+\frac{\max(0,\Delta_X-D_{75})}{T_{\max}+1}",
         "feasible_only": r"\min 0", "compact_batch": r"\min |S|",
         "uniform_weights": r"\min \Delta_X", "min_sources": r"\min |\{g(i):x_i>0\}|",
@@ -246,6 +249,25 @@ def render_model(req, quality_labels, pool):
             st.dataframe(active, hide_index=True, width="stretch")
             if any(row["计算口径"] != "入选库存原始冻力最大值 − 最小值" for row in active):
                 st.latex(r"\bar q=\frac{\sum_i q_ix_i}{\sum_i x_i}")
+        rows = []
+        def add(label, active, rule):
+            if active:
+                rows.append({"本单要求": label, "模型怎样执行": rule})
+        lots = {b.batch_id for b in pool}
+        add("使用批数", req.min_batches > 1 or req.max_batches < len(lots),
+            f"{req.min_batches} ≤ 实际投料的不同批号数 ≤ {req.max_batches}，同批多库位合计一次")
+        add("单批起配量", req.min_use_kg > 0, f"每个入选批号合计至少 {req.min_use_kg} kg")
+        add("允许尾料清仓", req.allow_tail_full_clear, "库存不足起配量的批号，启用时整批取尽")
+        add("必选批次", req.locked_batches, "以下每个批号均须投料：" + "、".join(req.locked_batches))
+        add("禁用批次", req.excluded_batches, "剔除以下批号：" + "、".join(req.excluded_batches))
+        add("允许皮种", req.allowed_sources and set(req.allowed_sources) != {b.source for b in pool},
+            "仅使用 " + "、".join(req.allowed_sources))
+        add("演示批次占比", req.demo_share_max < 100, f"演示料合计 ≤ 实投总重 × {req.demo_share_max:g}%")
+        add("拆袋数", req.max_split_bags < len(pool), f"部分领用的袋数 ≤ {req.max_split_bags}")
+        add("拆取与留存", req.min_split_kg > 1, f"部分领用时，拆取和剩余各 ≥ {req.min_split_kg} kg")
+        add("皮种校准", req.use_calibration, "按每批皮种修正系数计算冻力与粘度")
+        if rows:
+            st.dataframe(rows, hide_index=True, width="stretch")
         if req.max_weight_spread_kg is not None:
             st.latex(rf"\max_{{b\in S}}X_b-\min_{{b\in S}}X_b\le {req.max_weight_spread_kg}")
         for mode in req.preferred_strategies or [req.preferred_strategy]:

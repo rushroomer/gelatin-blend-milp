@@ -43,7 +43,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 
 ## 用户问「现有库存最多能配多少」
 
-前驱确认产品规格、冻力与粘度等区间、每套的选材条件。用户指定套数上限时再填写该值。用户有设备限制时再填写单套投料上下限。网页选择「测算库存可配量」后进入算法求解页，点击「开始测算可配量」。结果页可下载相同的调用和响应 JSON。CLI 沿用上面的 `blend_tool.py call`，无需订单目标重量。
+前驱确认产品规格、冻力与粘度等区间、每套的选材条件。用户指定套数上限时再填写该值。用户有设备限制时再填写单套投料上下限。网页选择「测算库存可配量」后可直接开始测算。结果页可下载相同的调用和响应 JSON。CLI 沿用上面的 `blend_tool.py call`，无需订单目标重量。
 
 ```json
 {
@@ -80,6 +80,44 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - `candidate` 和 `bound` 来自 HiGHS 回调。按改进或抽样记录界限，长轨迹保留最多 96 个时刻。`best` 为当时最佳目标值，`bound` 为理论界限，未知量为 null。节点数指求解器处理的搜索节点。容量场景从库存与设备的已知上界开始，多套计算可继承单套可行方案。
 - `mix` 按套列出本时刻候选配方中每个批号的投料 kg。过程候选用于解释搜索，最终业务结论沿用场景状态与核验后的配方。直接获得数学下界证书的策略可以只有开始和结束两条记录。不同策略各自计时，各自解释目标与单位。
 
-## 同类历史订单的默认策略
+## 定量配方的默认优先级
 
-定量配方模式在显式提供 spec 和 target_weight_kg，且省略 preferred_strategy、preferred_strategies 时，对有足够同类记录的订单默认使用 historical_recipe。显式传 feasible_only 可关闭。产量工具继续以产量最大化为目标。生效时 history_reference 返回样本量 n、年份 years、批数 batches、批间投料差 spread 和超投重量 overflow；三个统计数组都依次为 P25、中位数、P75。后驱读取 effective_request 和实际候选的 ranking_objectives。分数等于批数偏离中位数的绝对值，加上超出历史重量差 P75 的正偏差除以（订单允许总重量上限 + 1 kg）。数值越小越优。新版本的匿名汇总可由 learn_history.py 用原始工作簿重新生成。
+前驱提交客户实际给出的字段。省略策略时，定量配方使用 customer_priority，默认返回一套，可用 max_solutions 取 1–10 套。核对 effective_request，后驱读取每套的 ranking_objectives 和 priority_stages。显式指定其他策略时按所选策略比较。blend_capacity_v1 始终分别最大化单套与多套共用库存的总投料量。
+
+| 优先级 | 如何计算 | 数据与状态 |
+| --- | --- | --- |
+| 客户参数要求 | 重量、质量界限和选材限制全部同时满足才可输出配方 | 严格可行读取 is_strictly_feasible。无解诊断供重新下单 |
+| 客户精度要求 | 按实际总重计算平均冻力和粘度，与明确给出的目标比较。同一指标的正、负偏差分别除以该侧允许偏差，两项都启用时相加 | precision_targets 只可含有目标值的 bloom、visc。传空数组只检查区间。缺少该侧正容差时以 2 g 或 0.05 mPa·s 作归一化尺度 |
+| 成本 | 各库存单元实际用量 × 单价，合计元 | 库存可选列「单价（元/kg）」或 unit_cost_per_kg。可用库存单价齐全时返回 material_cost；缺价在 cost_comparison 标记 SKIPPED_INCOMPLETE_PRICES，零价可填写 0 |
+| 简单 | 尽量减少实际使用的不同批号，同批多库位合计一次 | batch_count。相同精度、成本和批数下，可用历史配方偏好打破平局 |
+
+每一级在同一组硬条件下寻优，锁定该级最优值后才计算下一级。仅在求解数值容差内锁定。允许超投时精度按实际总重归一化。限时获得的可行方案保留阶段状态，NOT_RUN 表示该级未运行。单级目标的界限和记录随 priority_stages 返回，各阶段单位见记录。已完成计算的价格为预计原料成本，未计人工、能耗、损耗。
+
+### 本单要求怎样组成求解模型
+
+设 x 为各库存单元实投 kg，T 为合计实投 kg，X 为同批号各库位投料之和，S 为正投料批号集合。规格用于匹配历史和提供界面录入参考。产品名、订单号等表头字段用于识别订单。
+
+| 订单字段 | 对应约束或操作 |
+| --- | --- |
+| target_weight_kg、weight_overflow_kg | 订单重量 ≤ T ≤ 订单重量 + 允许多投 kg |
+| bloom、visc 的 min / max / target | 上下限约束实投加权预测；明确的目标参与精度排序；单边要求仅约束相应一侧 |
+| use_calibration | 求冻力、粘度前逐库存单元应用皮种校准系数 |
+| bloom_spread_max | 入选库存单元原始冻力的最大值减最小值 ≤ 上限 |
+| ph_min、ph_max | 加权 pH 满足填写的对应界限 |
+| color_max、moisture_max、visc_drop_max、cond_max、black_max、fiber_max | 各所选指标分别满足 Σ(库存指标 − 对应上限) × x ≤ 0 |
+| trans_450_min、trans_620_min | 两种波长分别满足 Σ(库存指标 − 对应下限) × x ≥ 0 |
+| min_batches、max_batches | 不同入选批号数满足上下限 |
+| max_weight_spread_kg | 仅比较 S，所有入选批号的最大 X 减最小 X ≤ 上限 |
+| min_use_kg、allow_tail_full_clear | 每个入选批号满足起配量；允许尾料清仓时，结余低于起配量的批号须取尽才可入选 |
+| locked_batches、excluded_batches、allowed_sources | 必选批号至少贡献一份投料；禁用批号和不允许的皮种从候选中排除 |
+| demo_share_max | 标记批次的合计投料 ≤ T × 上限百分比 |
+| max_split_bags、min_split_kg | 限制部分取用袋数；每袋取出量和余量都须达到下限。库存按实袋核减 |
+| batch_moisture_max、batch_trans_450_min | 显式单批筛选，与成品水分和成品透光率分开生效 |
+| max_runs、min_run_kg、max_run_kg | 产量模式共用一份库存，各套独立满足质量和选材条件。可省略套数上限 |
+| preferred_strategies | 手选策略在同一组硬条件下分别寻优。少用批次按批号计，少用原料种类按皮种计，均匀投料最小化入选批间投料差 |
+
+例如只要求冻力至少 250 g、精确投入 1,000 kg，order 为 {"target_weight_kg":1000,"bloom_min":250}。需同时贴近 255 g 时再传 bloom_target。整单成本比较由库存的价格信息决定。
+
+### 历史参考
+
+同规格、同计划重量且至少 30 单、跨两个年份时可匹配 history_reference。use_history_preference=false 可单独关闭历史平局偏好。前驱显式选 historical_recipe 时可以单独比较历史习惯。历史统计 n 和 years 描述样本；batches、spread、overflow 依次记录各自 P25、中位数、P75。匿名汇总可用 learn_history.py 从原表重建。

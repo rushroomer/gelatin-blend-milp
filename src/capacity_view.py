@@ -55,9 +55,10 @@ def render_capacity_review(pool, request, call, problem, go_to_step):
     if call:
         with st.expander("查看算法实际输入"):
             st.json(call, expanded=False)
+    direct = st.session_state.pop("solve_now", False)
     if problem:
         st.warning(problem)
-    elif st.button("开始测算可配量", key="capacity_solve", type="primary"):
+    elif st.button("开始测算可配量", key="capacity_solve", type="primary") or direct:
         with st.spinner("正在分别计算单套与多套方案，并逐套核对库存…"):
             st.session_state["capacity_result"] = (call, run_with_live_progress(execute_tool, call, pool))
         go_to_step(4)
@@ -120,7 +121,8 @@ def render_capacity_result(call, report):
     st.caption(
         "结果按模型预测的混配投料量计，不含生产损耗。每套配方的质量预测与库存用量均可在计算记录中复核。"
     )
-    render_replay(report)
+    with st.expander("查看求解过程"):
+        render_replay(report)
     with st.expander("查看 AI 调用及完整计算记录"):
         st.json(call)
         st.json(report)

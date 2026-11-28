@@ -48,7 +48,7 @@ def replay_scenes(report):
     req = report["effective_request"]
     return [
         {
-            "label": STRATEGY_LABELS.get(r["strategy_code"], r["strategy_code"]),
+            "label": r["search_trace"].get("stage") or STRATEGY_LABELS.get(r["strategy_code"], r["strategy_code"]),
             "scope": f"定量订单 {req['target_weight_kg']:,} kg　·　" + _scope(req),
             "mode": r["strategy_code"],
             "trace": r["search_trace"],

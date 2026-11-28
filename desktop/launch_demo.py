@@ -18,10 +18,6 @@ def check_demo(inventory_path: Path) -> None:
     with patch("streamlit.testing.v1.local_script_runner.asyncio.new_event_loop", side_effect=asyncio.BaseEventLoop):
         page = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
         assert not page.exception and page.button(key="jump_step_2").proto.disabled
-        if (ROOT / "演示交付" / "求解过程交互回放.html").is_file():
-            page.toggle(key="preview_evolution").set_value(True).run()
-            assert any("全部配方" in frame.proto.srcdoc for frame in page.get("iframe"))
-            page.toggle(key="preview_evolution").set_value(False).run()
         page.file_uploader[0].set_value((
             inventory_path.name,
             inventory_path.read_bytes(),
@@ -43,7 +39,7 @@ def check_demo(inventory_path: Path) -> None:
         assert multiple["status"]=="OPTIMAL" and multiple["feasible_kg"]==300 and len(multiple["recipes"])==3
         print("PASS unlimited capacity from packaged solver",flush=True)
         assert len(page.dataframe[0].value) == 38
-        assert next(item for item in page.expander if item.label == "查看格式检查详情").proto.expanded
+        assert not next(item for item in page.expander if item.label == "核对库存明细").proto.expanded
         page.file_uploader[0].set_value(None).run()
         assert page.session_state["wizard_step"] == 1 and not page.session_state["pool"]
         page.file_uploader[0].set_value((
@@ -59,12 +55,12 @@ def check_demo(inventory_path: Path) -> None:
         assert page.checkbox(key="history_switch").value
         page.button(key="review_conditions").click().run()
         order_call = next(json.loads(w.value) for w in page.json if "blend_solve_v1" in w.value)
-        assert order_call["arguments"]["order"]["preferred_strategy"] == "historical_recipe"
+        assert order_call["arguments"]["order"]["preferred_strategy"] == "customer_priority" and order_call["arguments"]["order"]["use_history_preference"]
         page.button(key="jump_step_2").click().run()
         page.checkbox(key="history_switch").uncheck().run()
         page.button(key="review_conditions").click().run()
         order_call = next(json.loads(w.value) for w in page.json if "blend_solve_v1" in w.value)
-        assert order_call["arguments"]["order"]["preferred_strategy"] == "feasible_only"
+        assert order_call["arguments"]["order"]["preferred_strategy"] == "customer_priority" and not order_call["arguments"]["order"]["use_history_preference"]
         page.button(key="jump_step_2").click().run()
         page.button(key="clear_requirements").click().run()
         print("PASS matched historical default, opt-out and explicit order JSON", flush=True)
@@ -79,7 +75,9 @@ def check_demo(inventory_path: Path) -> None:
         assert page.number_input(key="number_target_weight_kg").value is None
         page.button(key="weight_preset_1").click().run()
         assert page.session_state["cfg_target_weight_kg"] == 1000
-        page.button(key="start_solve").click().run()
+        page.button(key="jump_step_2").click().run()
+        page.button(key="solve_order_now").click().run()
+        assert page.session_state["wizard_step"] == 4 and not page.exception
         blank_req = page.session_state["last_req"]
         assert not page.session_state["last_report"].solutions[0].qa_checks
         assert not any('class="bc-grid"' in widget.proto.body for widget in page.get("html"))
@@ -87,7 +85,7 @@ def check_demo(inventory_path: Path) -> None:
         blank_json = page.session_state["last_report"].to_agent_dict()["solutions"][0]
         assert not blank_json["qa_checks"] and not blank_json["can_issue_order"]
         assert not ({"weighted_so2", "weighted_chromium", "effective_bloom", "issuance_block_reasons"} & blank_json.keys())
-        assert not blank_req.preferred_strategies and blank_req.preferred_strategy == "feasible_only"
+        assert not blank_req.preferred_strategies and blank_req.preferred_strategy == "customer_priority"
         assert len(blank_req.disabled_quality) == 12 and page.session_state["last_report"].is_strictly_feasible
         print("PASS empty initial requirements and weight-only feasibility", flush=True)
         page.button(key="edit_conditions").click().run()
@@ -132,7 +130,7 @@ def check_demo(inventory_path: Path) -> None:
         finally:
             book.close()
         print(f"PASS {len(report.solutions)} HiGHS plans generated from {len(page.session_state['pool'])} uploaded batches", flush=True)
-        page.button(key=f"select_plan_{len(report.solutions)}").click().run()
+        page.selectbox(key="plan_picker").set_value(report.solutions[-1].solution_id).run()
         assert page.session_state["selected_sol_id"] == report.solutions[-1].solution_id
         for code, count in (("unique", 1), ("multiple", 2), ("infeasible", 0), ("split", 2)):
             page.button(key="edit_conditions").click().run()

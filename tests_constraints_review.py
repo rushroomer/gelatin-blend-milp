@@ -122,6 +122,104 @@ class ConstraintReview(unittest.TestCase):
         self.assertEqual(sol.abs_tol,1e-8)
         self.assertFalse(solve_strict_single([self.base],replace(req,disabled_quality=["moisture"]))[1].can_issue_order)
 
+    def test_every_quality_boundary_in_fixed_and_capacity_calls(self):
+        from src.agent_tools import execute_tool, make_capacity_call, make_solve_call
+        # Each order changes just one bound to either side of one measured lot.
+        fields = {"bloom_min":"bloom","bloom_max":"bloom","visc_min":"viscosity","visc_max":"viscosity",
+                  "color_max":"color","moisture_max":"moisture","visc_drop_max":"viscosity_drop",
+                  "ph_min":"ph","ph_max":"ph","cond_max":"conductivity","trans_450_min":"trans_450",
+                  "trans_620_min":"trans_620","black_max":"black_spots","fiber_max":"fibers"}
+        pool = [self.base]
+        snapshot = compute_inventory_snapshot_hash(pool)
+        for key, attr in fields.items():
+            for inside in (True, False):
+                with self.subTest(key=key, inside=inside):
+                    offset = .1 * (1 if inside == key.endswith("_max") else -1)
+                    condition = {key:getattr(self.base,attr)+offset}
+                    fixed = execute_tool(make_solve_call(dict(condition,target_weight_kg=100), snapshot, 1),pool)
+                    capacity = execute_tool(make_capacity_call(condition, snapshot, max_runs=1,max_run_kg=100),pool)
+                    self.assertEqual(fixed["is_strictly_feasible"], inside)
+                    self.assertEqual(capacity["single"]["feasible_kg"], 100 if inside else 0)
+                    if inside:
+                        self.assertNotIn("precision", fixed["solutions"][0]["ranking_objectives"])
+                        self.assertNotIn(key.rsplit("_",1)[0]+"_target",fixed["effective_request"])
+
+    def test_explicit_lot_filter_and_price_roundtrip(self):
+        from src.agent_tools import make_solve_call, solve_call
+        pool = [replace(self.base, batch_id=k, moisture=m, unit_cost_per_kg=c) for k,m,c in
+                (("A",18.,2.125),("B",6.,0.))]
+        snap = compute_inventory_snapshot_hash(pool)
+        def solve(**options):
+            return solve_call(pool,make_solve_call(dict(target_weight_kg=200, **options),snap,1))
+        self.assertTrue(solve(moisture_max=12.).is_strictly_feasible)
+        self.assertFalse(solve(batch_moisture_max=14.).is_strictly_feasible)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"prices.xlsx"
+            write_inventory_excel(path,pool)
+            self.assertEqual([b.unit_cost_per_kg for b in load_inventory_pool(path)],[2.125,0.])
+        for value in (-1,"3美元","1元/吨"):
+            with self.assertRaises(ValueError):
+                self.parse({**self.row,"单价（元/kg）":value})
+
+    def test_priority_conflicts_and_unknown_prices(self):
+        from src.agent_tools import make_solve_call, execute_tool
+        def solve(data, **order):
+            pool = [replace(self.unit(k,k,w), bloom=q, unit_cost_per_kg=p) for k,w,q,p in data]
+            call = make_solve_call(dict(target_weight_kg=100,max_split_bags=0,**order),
+                                   compute_inventory_snapshot_hash(pool),1)
+            return execute_tool(call,pool)
+        data=[("A",100,234,1),("B",50,236,10),("C",50,236,10),("D",100,236,12)]
+        bounds = {"bloom_min":233., "bloom_max":239., "bloom_target":236.}
+        report=solve(data,**bounds)
+        self.assertEqual(report["solutions"][0]["lot_weights_kg"],{"B":50,"C":50})
+        self.assertEqual(report["solutions"][0]["ranking_objectives"],{"precision":0.,"material_cost":1000.,"batch_count":2})
+        self.assertEqual(solve(data,**bounds,max_batches=1)["solutions"][0]["lot_weights_kg"],{"D":100})
+        self.assertEqual(solve([*data[:-1],("D",100,236,10)],**bounds)["solutions"][0]["lot_weights_kg"],{"D":100})
+        missing=solve([*data[:-1],("D",100,236,None)],**bounds)
+        self.assertEqual(missing["cost_comparison"],"SKIPPED_INCOMPLETE_PRICES")
+        self.assertEqual(missing["solutions"][0]["lot_weights_kg"],{"D":100})
+        self.assertEqual(solve(data,bloom_min=233.)["solutions"][0]["lot_weights_kg"],{"A":100})
+        self.assertEqual(solve([("A",100,260,1)],bloom_min=250.)["solutions"][0]["qa_checks"][0]["rule_desc"],"≥ 250.0")
+        # Target-only order accepts a lot outside the template interval.
+        self.assertEqual(solve([("A",100,260,1)],bloom_target=261.)["solutions"][0]["ranking_objectives"]["precision"],.5)
+
+    def test_random_priority_vs_exhaustive_oracle(self):
+        from random import Random
+        from src.agent_tools import make_solve_call, execute_tool
+        rng = Random(20261128)
+        for i in range(48):
+            pool=[replace(self.unit(str(k),str(k),rng.randint(2,7)),bloom=float(rng.randint(228,240)),
+                          viscosity=rng.choice([2.7,2.8,2.9]),unit_cost_per_kg=rng.choice([0.,1.25,12.]))
+                  for k in range(4)]
+            target=rng.randint(5,11)
+            order=dict(target_weight_kg=target,weight_overflow_kg=i%4,bloom_min=229.,bloom_max=239.,
+                       bloom_target=234.,visc_target=2.8,visc_min=2.65,visc_max=3.1,
+                       max_batches=1+i%4,max_weight_spread_kg=i%5,max_split_bags=1)
+            feasible=[]
+            for qty in product(*(range(b.stock_kg+1) for b in pool)):
+                total=sum(qty)
+                if not target<=total<=target+i%4:
+                    continue
+                picks=[x for x in qty if x]
+                if len(picks)>order["max_batches"] or max(picks)-min(picks)>i%5:
+                    continue
+                if sum(0<x<b.stock_kg for b,x in zip(pool,qty))>1:
+                    continue
+                bloom=sum(b.bloom*x for b,x in zip(pool,qty))/total
+                visc=sum(b.viscosity*x for b,x in zip(pool,qty))/total
+                if not 229<=bloom<=239 or not 2.65<=visc<=3.1:
+                    continue
+                err=abs(bloom-234)/5+abs(visc-2.8)/(.3 if visc>=2.8 else .15)
+                feasible.append((round(err,8),sum(b.unit_cost_per_kg*x for b,x in zip(pool,qty)),len(picks)))
+            report=execute_tool(make_solve_call(order,compute_inventory_snapshot_hash(pool),1),pool)
+            self.assertEqual(report["is_strictly_feasible"],bool(feasible),(i,report["pipeline_status"]))
+            if feasible:
+                s=report["solutions"][0]
+                values=s["ranking_objectives"]
+                self.assertAlmostEqual(values["precision"],min(feasible)[0],places=7)
+                self.assertEqual((values["material_cost"],s["batch_count"]),min(feasible)[1:])
+                self.assertTrue(all(stage["status"].startswith("OPTIMAL") for stage in s["priority_stages"]))
+
     def test_confirmed_lot_hold_and_unit_specific_holds(self):
         left=self.unit("A","L1",100)
         right=self.unit("A","L2",100)

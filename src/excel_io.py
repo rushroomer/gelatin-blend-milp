@@ -140,6 +140,9 @@ def _write_inventory_rows(ws_inv, pool: List[BatchItem]) -> None:
     has_locations = any(b.storage_unit_id for b in pool)
     if has_locations:
         inv_headers.append("库位编码")
+    has_prices = any(b.unit_cost_per_kg is not None for b in pool)
+    if has_prices:
+        inv_headers.append("单价（元/kg）")
     ws_inv.append(inv_headers)
     for col_i in range(1, len(inv_headers) + 1):
         c = ws_inv.cell(1, col_i)
@@ -175,6 +178,7 @@ def _write_inventory_rows(ws_inv, pool: List[BatchItem]) -> None:
             b.remark,
             *([b.so2_source_header, b.so2_source_value] if keep_raw_sidecar else []),
             *([b.storage_unit_id] if has_locations else []),
+            *([b.unit_cost_per_kg] if has_prices else []),
         ])
         r_idx = ws_inv.max_row
         for col_i in range(1, len(inv_headers) + 1):
@@ -803,6 +807,11 @@ def export_multi_plan_excel(
                     formula = (f"=MAX({span})-MIN({span})" if check.metric_key == "bloom_spread"
                                else f"=SUMPRODUCT({weights},{span})/SUM({weights})")
                     ws.append([*(record.get(k) for k in columns), formula])
+            if "customer_priority" in (req.preferred_strategies or [req.preferred_strategy]):
+                if "material_cost" in sol.ranking_objectives:
+                    ws.append(["预计原料总成本（元）", sol.ranking_objectives["material_cost"]])
+                else:
+                    ws.append(["原料成本", "可用库存单价未齐，跳过比较"])
             for cell in ws[heading]:
                 cell.fill = FILL_HEADER_BLUE
                 cell.font = FONT_WHITE_B

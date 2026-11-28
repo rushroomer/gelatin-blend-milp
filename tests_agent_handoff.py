@@ -129,10 +129,10 @@ class Handoff(unittest.TestCase):
         profile = history_profile("220BL", 10000)
         self.assertEqual((profile["n"], profile["batches"][1], profile["spread"][2]), (608, 9, 2279.75))
         for spec, kg, extra, mode in (
-            ("220BL", 10000, {"max_batches": 2}, "historical_recipe"),
+            ("220BL", 10000, {"max_batches": 2}, "customer_priority"),
             ("220BL", 5000, {"preferred_strategy": "feasible_only"}, "feasible_only"),
-            ("220BL", 1001, {}, "feasible_only"),
-            ("200胶囊", 10000, {}, "feasible_only"),
+            ("220BL", 1001, {}, "customer_priority"),
+            ("200胶囊", 10000, {}, "customer_priority"),
         ):
             report = execute_tool(make_solve_call(dict(spec=spec, target_weight_kg=kg, **extra), snapshot, 1), pool)
             self.assertTrue(report["is_strictly_feasible"])
@@ -140,8 +140,8 @@ class Handoff(unittest.TestCase):
             sol = report["solutions"][0]
             self.assertEqual(sol["total_kg"], kg)
             self.assertFalse(sol["qa_checks"])
-            if mode == "historical_recipe":
-                self.assertEqual(sol["ranking_objectives"][mode], 7)
+            if kg == 10000 and spec == "220BL":
+                self.assertEqual(sol["ranking_objectives"]["history"], 7)
                 self.assertEqual(sol["batch_count"], 2)
                 self.assertEqual(report["history_reference"]["n"], 608)
             else:

@@ -106,6 +106,7 @@ class SelectedBatchDetail:
     missing_safety_fields: List[str] = field(default_factory=list)
     imputed_fields: List[str] = field(default_factory=list)
     is_reconstructed_demo: bool = False
+    unit_cost_per_kg: Optional[float] = None
     tail_clear_exempted: bool = False
     so2_source_header: str = ""
     so2_source_value: str = ""
@@ -180,6 +181,7 @@ class RecipeSolution:
     lot_weights_kg: Dict[str, int] = field(default_factory=dict)
     partial_batch_count: int = 0
     ranking_objectives: Dict[str, float] = field(default_factory=dict)
+    priority_stages: List[dict] = field(default_factory=list)
     optimality_proof: str = ""
 
 
@@ -680,9 +682,9 @@ def _check_single_batch_l0(b: BatchItem, req: BlendRequest) -> List[Tuple[str, s
     elif "chromium" not in invalid_fields and b.chromium > eff_cr_limit + 1e-9:
         issues.append(("单批铬超标", f"铬={b.chromium} ppm > 准入红线 {eff_cr_limit} ppm"))
 
-    if (not req.recipe_only or "moisture" not in req.disabled_quality) and "moisture" not in invalid_fields and b.moisture > req.batch_moisture_max + 1e-9:
+    if "moisture" not in invalid_fields and b.moisture > req.batch_moisture_max + 1e-9:
         issues.append(("单批水份初筛超标", f"水份={b.moisture}% > 单批初筛上限 {req.batch_moisture_max}%"))
-    if (not req.recipe_only or "trans_450" not in req.disabled_quality) and "trans_450" not in invalid_fields and b.trans_450 < req.batch_trans_450_min - 1e-9:
+    if "trans_450" not in invalid_fields and b.trans_450 < req.batch_trans_450_min - 1e-9:
         issues.append(("单批透光率初筛不足", f"450nm透光率={b.trans_450}% < 单批初筛下限 {req.batch_trans_450_min}%"))
 
     if b.micro_status == "FAIL" or raw_micro_status == "FAIL":
@@ -828,6 +830,7 @@ def filter_and_precheck(
 # 4. 精确子袋级 MILP 建模与求解
 # ============================================================================
 STRATEGY_PROFILES = {
+    "customer_priority": ("按客户优先级", "先满足全部条件，再依次比较目标偏差、原料总成本和入选批数。", {}),
     "historical_recipe": ("参考历史配料习惯", "优先接近同规格、同重量历史订单的批次数中位数，再减少超过历史上四分位数的批间投料差。", {}),
     "uniform_weights": ("均衡各批投料量", "最小化入选批次的最大与最小投料重量之差。单批的重量差为零，可配合至少使用批数。", {}),
     "feasible_only": ("可行配方", "只检查启用的约束和准入规则。", {}),
@@ -1027,7 +1030,7 @@ def _construct_milp_context(
     slacks_by_layer: Dict[str, Dict[str, Tuple[int, float]]] = {"L1": {}, "L2": {}, "L3": {}}
 
     def add_layered_ub(layer: str, terms: Dict[int, float], rhs: float, name: str, scale_div: float) -> None:
-        if name.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
+        if name in req.omitted_quality_bounds or name.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
             return
         if elastic:
             sl = mb.add_var(0.0, highspy.kHighsInf, vtype="C")
@@ -1039,7 +1042,7 @@ def _construct_milp_context(
             mb.add_constr(terms, ub=rhs)
 
     def add_layered_lb(layer: str, terms: Dict[int, float], rhs: float, name: str, scale_div: float) -> None:
-        if name.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
+        if name in req.omitted_quality_bounds or name.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
             return
         if elastic:
             sl = mb.add_var(0.0, highspy.kHighsInf, vtype="C")
@@ -1358,7 +1361,7 @@ def _extract_solution(
             ecoli_str=b.ecoli_str,
             salmonella_str=b.salmonella_str,
             missing_safety_fields=list(b.missing_safety_fields),
-            imputed_fields=list(b.imputed_fields),
+            imputed_fields=list(b.imputed_fields), unit_cost_per_kg=b.unit_cost_per_kg,
             is_reconstructed_demo=b.is_reconstructed_demo,
             tail_clear_exempted=False,
             so2_source_header=b.so2_source_header, so2_source_value=b.so2_source_value,
@@ -1404,7 +1407,7 @@ def _extract_solution(
         measured["max_weight_spread_kg"] = max(picked) - min(picked)
     violations = {}
     for key, actual in measured.items():
-        if key.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
+        if key in req.omitted_quality_bounds or key.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
             continue
         bound = getattr(req, key)
         excess = bound - actual if (key.endswith("_min") or key == "min_batches") else actual - bound
@@ -1582,6 +1585,92 @@ def _certify_two_lot_solution(cand, req, mode, deadline, sol_id):
     return None
 
 
+def _priced(pool):
+    return all(isinstance(b.unit_cost_per_kg, (int, float)) and math.isfinite(b.unit_cost_per_kg)
+               and b.unit_cost_per_kg >= 0 for b in pool)
+
+
+def _precision_scale(req, metric, side):
+    """Use the customer's allowed deviation on the measured side of the target."""
+    suffix = "_max" if side > 0 else "_min"
+    field = metric + suffix
+    tolerance = side * (getattr(req, field) - getattr(req, metric + "_target"))
+    if field not in req.omitted_quality_bounds and tolerance > 0:
+        return tolerance
+    return BLOOM_ERROR_SCALE if metric == "bloom" else VISC_ERROR_SCALE
+
+
+def _priority_solve(ctx, cand, req, deadline, record_trace):
+    """Solve in order, locking each optimum. A timed-out lower stage retains the last verified witness."""
+    model = ctx.mb
+    stages = []
+    precision = {}
+    for key, pair in (("bloom", (ctx.dB_p, ctx.dB_m)), ("visc", (ctx.dV_p, ctx.dV_m))):
+        if key in req.precision_targets:
+            for side, var in zip((1, -1), pair):
+                precision[var] = 1 / _precision_scale(req, key, side)
+    if precision:
+        stages.append(("precision", precision))
+    if _priced(cand):
+        stages.append(("material_cost", {x: b.unit_cost_per_kg for x, b in zip(ctx.x_vars, cand)}))
+    stages.append(("batch_count", dict.fromkeys(ctx.lot_y_vars, 1.)))
+    if req.use_history_preference and history_profile(req.spec, req.target_weight_kg):
+        _apply_business_objective(ctx, cand, req, "historical_recipe")
+        stages.append(("history", {i: c for i, c in enumerate(model.col_cost) if c}))
+    units = {"precision": "分", "material_cost": "元", "batch_count": "批", "history": "分"}
+    labels = {"precision": "目标偏差", "material_cost": "原料总成本", "batch_count": "入选批数", "history": "历史配料习惯"}
+    records = [{"key": k, "label": labels[k], "status": "NOT_RUN"} for k, _ in stages]
+    best = None
+    for (key, terms), record in zip(stages, records):
+        fractional = key == "precision" and bool(req.weight_overflow_kg)
+        ratio = 0.
+        while True:
+            # For variable total mass, minimize the true blend deviation A/T.
+            # Dinkelbach iterations solve A-r*T until the current ratio is optimal.
+            model.clear_costs()
+            factor = req.target_weight_kg if key == "precision" else 1
+            costs = {i: c/factor for i, c in terms.items()}
+            if fractional:
+                costs.update(dict.fromkeys(ctx.x_vars, -ratio/factor))
+            for i, c in costs.items():
+                model.add_cost(i, c)
+            stage_trace = SearchTrace(label=labels[key], unit=units[key]) if record_trace and not fractional else None
+            model.trace = stage_trace
+            out = model.solve(deadline=deadline)
+            record["status"] = out.status
+            if stage_trace:
+                mix = model.composition(out.values) if out.values is not None else []
+                record["trace"] = stage_trace.finish(out.status, out.primal_bound if mix else None,
+                                                     out.dual_bound if mix else None, mix)
+            if out.values is None or out.status not in VALID_SOLVE_STATUSES:
+                if best is None:
+                    return out, records
+                if out.status not in ("TIMEOUT_NO_SOLUTION", "FEASIBLE_TIME_LIMIT"):
+                    return _SolveOutcome("SOLVER_ERROR", None), records
+                best.status = "FEASIBLE_TIME_LIMIT"
+                return best, records
+            value = math.fsum(out.values[i] * c for i,c in terms.items())
+            mass = sum(out.values[i] for i in ctx.x_vars)
+            score = value / mass if key == "precision" else value
+            # A limited ratio iteration can return a worse witness than its starting point.
+            if not fractional or best is None or "value" not in record or score <= record["value"]:
+                best = out
+                record["value"] = score
+            if out.status == "FEASIBLE_TIME_LIMIT":
+                best.status = out.status
+                return best, records
+            if not fractional or abs(score-ratio) <= 1e-9 or score <= 1e-10:
+                lock = dict(terms)
+                upper = value
+                if fractional:
+                    lock.update(dict.fromkeys(ctx.x_vars, -score))
+                    upper = 0.
+                model.add_constr(lock, ub=upper + 1e-7)
+                break
+            ratio = score
+    return best, records
+
+
 def solve_strict_single(
     cand: List[BatchItem],
     req: BlendRequest,
@@ -1602,16 +1691,23 @@ def solve_strict_single(
             return proved
     ctx = _construct_milp_context(
         cand, req, exclude_batch_sets=exclude_batch_sets, exclude_bag_cuts=exclude_bag_cuts,
-        elastic=False, balance_weights=strategy_code in ("uniform_weights", "historical_recipe"), time_limit=time_limit, mip_rel_gap=0.0, mip_abs_gap=1e-8,
+        elastic=False, balance_weights=(strategy_code in ("uniform_weights", "historical_recipe") or (strategy_code=="customer_priority" and req.use_history_preference)), time_limit=time_limit, mip_rel_gap=0.0, mip_abs_gap=1e-8,
     )
-    _apply_business_objective(ctx, cand, req, strategy_code, scale=1.0)
-    if trace is not None:
+    stages = []
+    ctx.mb.composition = lambda vec: lot_mix(([round(vec[v]) for v in ctx.x_vars],), cand)
+    if strategy_code == "customer_priority":
+        outcome, stages = _priority_solve(ctx, cand, req, t0 + time_limit, trace is not None)
+    else:
+        _apply_business_objective(ctx, cand, req, strategy_code)
         ctx.mb.trace = trace
-        ctx.mb.composition = lambda vec: lot_mix(([round(vec[v]) for v in ctx.x_vars],), cand)
-    outcome = ctx.mb.solve(deadline=t0 + time_limit)
+        outcome = ctx.mb.solve(deadline=t0 + time_limit)
     elapsed_ms = (time.monotonic() - t0) * 1000.0
     if outcome.values is not None and outcome.status in VALID_SOLVE_STATUSES:
         sol, s_idx, bag_cut = _extract_solution(ctx, outcome, cand, req, strategy_code, elastic=False, elapsed_ms=elapsed_ms, sol_id=sol_id)
+        if stages:
+            sol.priority_stages = stages
+            # Bounds use different units at each stage. Only stage-specific bounds are meaningful.
+            sol.primal_bound = sol.dual_bound = sol.mip_gap_pct = math.nan
         selected = {item.batch_id for item in sol.items}
         if (sol.violations or not set(req.locked_batches) <= selected or selected.intersection(req.excluded_batches)
                 or not req.target_weight_kg <= sol.total_kg <= req.target_weight_kg + req.weight_overflow_kg
@@ -1686,7 +1782,11 @@ def build_qa_checks(sol: RecipeSolution, req: BlendRequest, measured: Optional[D
             edge_dist = min(val - lo, hi - val) / span
             st = "YELLOW" if edge_dist < 0.12 else "GREEN"
             msg = f"距目标 {val - tgt:+.2f}{unit}" if tgt is not None else "安全裕度充足"
-        rule = f"[{lo}, {hi}] (目标 {tgt})" if tgt is not None else f"[{lo}, {hi}]"
+        metric = "visc" if key == "viscosity" else key
+        limits = [s for s in ("min", "max") if f"{metric}_{s}" not in req.omitted_quality_bounds]
+        rule = {"min": f"≥ {lo}", "max": f"≤ {hi}", "min,max": f"[{lo}, {hi}]", "": ""}[",".join(limits)]
+        if tgt is not None and f"{metric}_target" not in req.omitted_quality_bounds:
+            rule = (rule + f" 目标 {tgt}").strip()
         checks.append(QualityCheckItem(key, name, round(val, 9), unit, rule, st, msg))
 
     def check_max(key: str, name: str, val: float, hi: float, unit: str) -> None:
@@ -1709,8 +1809,10 @@ def build_qa_checks(sol: RecipeSolution, req: BlendRequest, measured: Optional[D
 
     b_label = "校准预测冻力 (Bloom)" if req.use_calibration else "加权冻力 (Bloom)"
     v_label = "校准预测勃氏粘度" if req.use_calibration else "加权勃氏粘度"
-    check_range("bloom", b_label, measured["bloom_min"], req.bloom_min, req.bloom_max, "g", req.bloom_target)
-    check_range("viscosity", v_label, measured["visc_min"], req.visc_min, req.visc_max, "mPa·s", req.visc_target)
+    b_target = req.bloom_target if req.preferred_strategy != "customer_priority" or "bloom" in req.precision_targets else None
+    v_target = req.visc_target if req.preferred_strategy != "customer_priority" or "visc" in req.precision_targets else None
+    check_range("bloom", b_label, measured["bloom_min"], req.bloom_min, req.bloom_max, "g", b_target)
+    check_range("viscosity", v_label, measured["visc_min"], req.visc_min, req.visc_max, "mPa·s", v_target)
     check_max("bloom_spread", "半成品冻力极差", measured["bloom_spread_max"], req.bloom_spread_max, "g")
     check_max("visc_drop", "加权粘度下降", measured["visc_drop_max"], req.visc_drop_max, "%")
     check_max("cond", "加权电导率", measured["cond_max"], req.cond_max, "μS/cm")
@@ -1788,6 +1890,8 @@ def _rank_candidates(solutions: List[RecipeSolution], modes: List[str], eligible
         if "historical_recipe" in modes:
             values["historical_recipe"] = history_score(req, sol.batch_count, max(weights) - min(weights))
         for mode in modes:
+            if mode == "customer_priority":
+                continue
             if mode not in values:
                 w = STRATEGY_PROFILES[mode][2]
                 stock_cost = math.fsum(item.used_kg * _inventory_mass_cost(item, max_age, max_bloom, w)
@@ -1795,7 +1899,25 @@ def _rank_candidates(solutions: List[RecipeSolution], modes: List[str], eligible
                 values[mode] = (w["w_split"] * sol.split_bag_count + w["w_batch"] * sol.batch_count + stock_cost
                                 + (0.0 if "bloom" in req.disabled_quality else w["w_bloom"] * bloom)
                                 + (0.0 if "visc" in req.disabled_quality else w["w_visc"] * visc))
-        sol.ranking_objectives = {mode: round(values[mode], 9) for mode in modes}
+        scores = {}
+        for mode in modes:
+            if mode != "customer_priority":
+                scores[mode] = values[mode]
+                continue
+            if req.precision_targets:
+                score = 0.
+                for q in set(req.precision_targets):
+                    axis = 0 if q == "bloom" else 1
+                    center = getattr(req, q+"_target")
+                    delta = math.fsum((v[axis]-center)*it.used_kg for v,it in zip(deviations,sol.items)) / sol.total_kg
+                    score += abs(delta) / _precision_scale(req, q, 1 if delta >= 0 else -1)
+                scores["precision"] = score
+            if _priced(eligible):
+                scores["material_cost"] = math.fsum(item.unit_cost_per_kg * item.used_kg for item in sol.items)
+            scores["batch_count"] = sol.batch_count
+            if req.use_history_preference and history_profile(req.spec, req.target_weight_kg):
+                scores["history"] = history_score(req, sol.batch_count, max(weights) - min(weights))
+        sol.ranking_objectives = {key: round(value, 9) for key, value in scores.items()}
     ranked = sorted(solutions, key=lambda s: (tuple(s.ranking_objectives.values()), not s.can_issue_order, s.bag_signature))
     keep = {s.solution_id for s in ranked if s.matched_strategies}
     for sol in ranked:
@@ -1975,7 +2097,11 @@ def run_optimization_pipeline(
         if independent or attempt_index == 0:
             run = strategy_runs[mode]
             run.solve_status = st_code
-            if trace is not None:
+            if mode == "customer_priority" and sol:
+                traced = next((s for s in sol.priority_stages if s.get("trace")), None)
+                if traced:
+                    run.search_trace = dict(traced["trace"], stage=traced["label"])
+            elif trace is not None and mode != "customer_priority":
                 run.search_trace = trace.finish(
                     sol.optimality_proof or st_code if sol else st_code,
                     sol.primal_bound if sol and math.isfinite(sol.primal_bound) else None,
@@ -2090,7 +2216,7 @@ def run_optimization_pipeline(
             effective_request=eff_req_dict,
             effective_field_sources=eff_sources,
             solutions=solutions,
-            ranking_policy=RANKING_POLICY,
+            ranking_policy=("客户参数要求 → 客户精度要求 → 原料总成本 → 最少批次" if preferred_modes == ["customer_priority"] else RANKING_POLICY),
             candidate_count=discovered,
             conflict_summary=[],
             relax_suggestions=[],

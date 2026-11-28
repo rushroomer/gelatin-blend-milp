@@ -38,6 +38,8 @@ def batch_comparison_html(req, sol):
         pad = (end - start) * 0.06 if end > start else (0.01 if axis == 0 else 0.001)
         scales[axis] = (start-pad, end+pad, enabled, lo, target, hi)
         order = f"目标 <b>{target:.10g}</b> · 范围 {lo:.10g}–{hi:.10g}" if enabled else "本单未设置目标"
+        if enabled and key+"_target" in req.omitted_quality_bounds:
+            order = f"范围 {lo:.10g}–{hi:.10g}"
         headers.append(f'<div><strong>{name} <small>({unit})</small></strong><div class="bc-sub">{order}</div></div>')
 
     def reading(n):
@@ -49,8 +51,10 @@ def batch_comparison_html(req, sol):
             return 100 * (n-left) / (right-left)
         marks, delta = "", ""
         if enabled:
-            marks = (f'<i class="bc-band" style="left:{pos(lo):.5f}%;width:{pos(hi)-pos(lo):.5f}%"></i>'
-                     f'<i class="bc-target" style="left:{pos(target):.5f}%"></i>')
+            marks = f'<i class="bc-band" style="left:{pos(lo):.5f}%;width:{pos(hi)-pos(lo):.5f}%"></i>'
+        key = ("bloom", "visc")[axis]
+        if enabled and key+"_target" not in req.omitted_quality_bounds:
+            marks += f'<i class="bc-target" style="left:{pos(target):.5f}%"></i>'
             diff = value - target
             if abs(diff) < 1e-9:
                 delta = "与目标相同"
@@ -131,9 +135,10 @@ def quality_map(pool, req, sol, *, focus=False):
     if bloom_on and visc_on:
         figure.add_shape(type="rect", x0=req.bloom_min, x1=req.bloom_max,
                          y0=req.visc_min, y1=req.visc_max, **area)
-        figure.add_scatter(x=[req.bloom_target], y=[req.visc_target], name="订单目标", mode="markers",
-                           marker=dict(symbol="circle-open", size=16, color="#287B69", line=dict(width=2)),
-                           hovertemplate="订单目标<br>%{x:g} g · %{y:g} mPa·s<extra></extra>")
+        if not {"bloom_target", "visc_target"}.intersection(req.omitted_quality_bounds):
+            figure.add_scatter(x=[req.bloom_target], y=[req.visc_target], name="订单目标", mode="markers",
+                               marker=dict(symbol="circle-open", size=16, color="#287B69", line=dict(width=2)),
+                               hovertemplate="订单目标<br>%{x:g} g · %{y:g} mPa·s<extra></extra>")
     elif bloom_on:
         figure.add_vrect(x0=req.bloom_min, x1=req.bloom_max, **area)
         figure.add_vline(x=req.bloom_target, line=dict(color="#278672", dash="dot"))

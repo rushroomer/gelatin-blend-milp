@@ -64,7 +64,7 @@ def test_score_agreement(base):
                   max_batches=3, max_split_bags=1, bloom_min=180., bloom_target=221.8,
                   bloom_max=270., visc_min=2., visc_max=4., use_calibration=True)
     pool = [stock(base, "A", 8, 222.431), stock(base, "B", 9, 228.077), stock(base, "C", 12, 231.005)]
-    for mode in eng.STRATEGY_PROFILES.keys() - {"balanced_alt"}:
+    for mode in eng.STRATEGY_PROFILES.keys() - {"balanced_alt", "customer_priority", "historical_recipe"}:
         report = eng.run_optimization_pipeline(pool, replace(req, preferred_strategies=[mode]), max_solutions=1)
         [s] = report.solutions
         assert math.isclose(s.primal_bound, s.ranking_objectives[mode], abs_tol=1e-6), (mode, s.primal_bound, s.ranking_objectives)

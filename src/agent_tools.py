@@ -14,6 +14,7 @@ from .data_loader import (
 from .milp_engine import (
     DEFAULT_SOLVE_BUDGET_SECONDS,
     OptimizationReport,
+    _effective_bv,
     run_optimization_pipeline,
 )
 
@@ -28,10 +29,16 @@ class ToolCallError(ValueError):
         self.code = code
 
 
+def _default_limit(order):
+    manual = order.get("preferred_strategies") or [order.get("preferred_strategy", "customer_priority")]
+    recipe = order.get("recipe_only", "so2_max" not in order and "chromium_max" not in order)
+    return 1 if recipe and manual == ["customer_priority"] else 10
+
+
 def make_solve_call(
     order,
     inventory_snapshot_hash,
-    max_solutions=10,
+    max_solutions=None,
     budget=DEFAULT_SOLVE_BUDGET_SECONDS,
 ):
     return {
@@ -39,7 +46,7 @@ def make_solve_call(
         "arguments": {
             "inventory_snapshot_hash": inventory_snapshot_hash,
             "order": order,
-            "max_solutions": max_solutions,
+            "max_solutions": max_solutions if max_solutions is not None else _default_limit(order),
             "solve_budget_seconds": budget,
         },
     }
@@ -92,15 +99,37 @@ def _request(params, pool):
         return apply_spec_defaults(params)
     if "so2_max" in params:
         raise ToolCallError("INVALID_CALL", "综合质检请求请使用 recipe_only=false")
-    neutral = dict(recipe_only=True, preferred_strategy="feasible_only", min_use_kg=0,
+    if "allowed_sources" in params and not params["allowed_sources"] and pool:
+        raise ToolCallError("INVALID_CALL", "请填写至少一种允许皮种，或省略此条件。")
+    neutral = dict(recipe_only=True, preferred_strategy="customer_priority", min_use_kg=0,
                    max_batches=max(1, len(pool)), min_split_kg=1, max_split_bags=len(pool),
                    allowed_sources=sorted({b.source for b in pool}), weight_overflow_kg=0)
-    if ("preferred_strategy" not in params and "preferred_strategies" not in params
-            and history_profile(params.get("spec"), params.get("target_weight_kg"))):
-        neutral["preferred_strategy"] = "historical_recipe"
+    neutral["use_history_preference"] = bool(history_profile(params.get("spec"), params.get("target_weight_kg")))
+    neutral["precision_targets"] = [q for q in ("bloom", "visc") if q+"_target" in params
+                                    and q not in params.get("disabled_quality", [])]
+    # A one-sided order must not acquire the other limit from a spec template.
+    omitted = []
+    for metric, attr in (("bloom", "bloom"), ("visc", "viscosity"), ("ph", "ph")):
+        keys = [metric+s for s in ("_min", "_max", "_target")]
+        if not any(k in params for k in keys):
+            continue
+        omitted.extend(k for k in keys if k not in params and k != "ph_target")
+        values = [getattr(b, attr) if metric == "ph" else _effective_bv(b, params.get("use_calibration", False))[int(metric=="visc")] for b in pool]
+        values.extend(params[k] for k in keys if k in params)
+        lo, hi, center = keys
+        neutral[lo], neutral[hi] = min(values), max(values)
+        if metric != "ph":
+            neutral[center] = (params.get(lo, min(values)) + params.get(hi, max(values))) / 2
     requested = {k.removesuffix("_target").removesuffix("_min").removesuffix("_max") for k in params}
+    neutral.update(batch_moisture_max=100., batch_trans_450_min=0.)
     neutral["disabled_quality"] = [k for k in OPTIONAL_QUALITY if k not in requested]
-    return apply_spec_defaults({**neutral, **params})
+    if any(q+"_target" not in params for q in params.get("precision_targets", [])):
+        raise ToolCallError("INVALID_CALL", "精度目标需提供对应的目标值。")
+    if any(q in requested for q in params.get("disabled_quality", [])):
+        raise ToolCallError("INVALID_CALL", "同一指标不能同时填写要求并停用。")
+    req = apply_spec_defaults({**neutral, **params})
+    req.omitted_quality_bounds = omitted
+    return req
 
 
 def make_capacity_call(
@@ -179,7 +208,7 @@ def solve_call(pool, call):
             "INVALID_CALL", "订单需要明确的整数目标重量 target_weight_kg"
         )
     _validate_fields(order)
-    limit = args.get("max_solutions", 10)
+    limit = args.get("max_solutions", _default_limit(order))
     budget = args.get("solve_budget_seconds", DEFAULT_SOLVE_BUDGET_SECONDS)
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ToolCallError("INVALID_CALL", "max_solutions 必须为 1–10 的整数")
