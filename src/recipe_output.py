@@ -45,6 +45,12 @@ def ingredient_rows(req, sol):
 def project_report(result):
     """Use the same compact solution for the solve response and downstream selection."""
     request = result["effective_request"]
+    modes = request.get("preferred_strategies") or [request.get("preferred_strategy")]
+    if "historical_recipe" in modes:
+        from .history_habits import history_profile
+        reference = history_profile(request.get("spec"), request.get("target_weight_kg"))
+        if reference is not None:
+            result["history_reference"] = dict(reference)
     properties = set(OPTIONAL_QUALITY) - set(request.get("disabled_quality", []))
     properties = {"viscosity" if key == "visc" else key for key in properties}
     item_keys = {"batch_id", "storage_unit_id", "source_row", "source", "used_kg", "weight_ratio_pct",

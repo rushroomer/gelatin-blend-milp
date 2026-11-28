@@ -79,3 +79,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - `direction` 为 `min` 或 `max`，`unit` 给出本场景目标的单位。`model` 在进入原生求解器时记录变量、整数变量和约束数量。`events[].ms` 是该场景开始后实际经过的毫秒。
 - `candidate` 和 `bound` 来自 HiGHS 回调。按改进或抽样记录界限，长轨迹保留最多 96 个时刻。`best` 为当时最佳目标值，`bound` 为理论界限，未知量为 null。节点数指求解器处理的搜索节点。容量场景从库存与设备的已知上界开始，多套计算可继承单套可行方案。
 - `mix` 按套列出本时刻候选配方中每个批号的投料 kg。过程候选用于解释搜索，最终业务结论沿用场景状态与核验后的配方。直接获得数学下界证书的策略可以只有开始和结束两条记录。不同策略各自计时，各自解释目标与单位。
+
+## 同类历史订单的默认策略
+
+定量配方模式在显式提供 spec 和 target_weight_kg，且省略 preferred_strategy、preferred_strategies 时，对有足够同类记录的订单默认使用 historical_recipe。显式传 feasible_only 可关闭。产量工具继续以产量最大化为目标。生效时 history_reference 返回样本量 n、年份 years、批数 batches、批间投料差 spread 和超投重量 overflow；三个统计数组都依次为 P25、中位数、P75。后驱读取 effective_request 和实际候选的 ranking_objectives。分数等于批数偏离中位数的绝对值，加上超出历史重量差 P75 的正偏差除以（订单允许总重量上限 + 1 kg）。数值越小越优。新版本的匿名汇总可由 learn_history.py 用原始工作簿重新生成。

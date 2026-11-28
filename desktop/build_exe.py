@@ -47,7 +47,7 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     # Explicit release inputs keep local outputs, customer documents and caches out.
     files = [PROJECT / name for name in (
         "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py",
-        "blend_tool.py", "history_windows.py", "README.md", "requirements.txt",
+        "blend_tool.py", "history_windows.py", "learn_history.py", "src/history_profiles.json", "README.md", "requirements.txt",
         "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
@@ -84,6 +84,7 @@ def main() -> None:
             bundle.write(PROJECT / "app.py", "app.py")
             if ARCHIVED_REPLAY.is_file():
                 bundle.write(ARCHIVED_REPLAY, ARCHIVED_REPLAY.relative_to(PROJECT))
+            bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             for path in sorted((PROJECT / "src").glob("*.py")):
                 bundle.write(path, f"src/{path.name}")

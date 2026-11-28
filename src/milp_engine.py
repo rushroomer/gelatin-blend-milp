@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import highspy
 import numpy as np
 
+from .history_habits import history_profile, history_score
 from .search_trace import SearchTrace, lot_mix
 from .data_loader import (
     INTERNAL_META_FIELDS,
@@ -827,6 +828,7 @@ def filter_and_precheck(
 # 4. 精确子袋级 MILP 建模与求解
 # ============================================================================
 STRATEGY_PROFILES = {
+    "historical_recipe": ("参考历史配料习惯", "优先接近同规格、同重量历史订单的批次数中位数，再减少超过历史上四分位数的批间投料差。", {}),
     "uniform_weights": ("均衡各批投料量", "最小化入选批次的最大与最小投料重量之差。单批的重量差为零，可配合至少使用批数。", {}),
     "feasible_only": ("可行配方", "只检查启用的约束和准入规则。", {}),
     "min_partial_batches": ("减少部分领用批次", "最小化已领用且仍有库存余量的批次数，整批用完计零。", {}),
@@ -1157,6 +1159,19 @@ def _inventory_mass_cost(batch, max_age: float, max_bloom: float, weights: Dict[
 
 
 def _apply_business_objective(ctx: _BuiltMilpContext, cand: List[BatchItem], req: BlendRequest, strategy_code: str, scale: float = 1.0) -> None:
+    if strategy_code == "historical_recipe":
+        profile = history_profile(req.spec, req.target_weight_kg)
+        assert profile is not None and ctx.weight_range is not None
+        center = profile["batches"][1]
+        limit = profile["spread"][2]
+        deviation = ctx.mb.add_var(0, highspy.kHighsInf, cost=scale)
+        ctx.mb.add_constr({**dict.fromkeys(ctx.lot_y_vars, 1), deviation: -1}, ub=center)
+        ctx.mb.add_constr({**dict.fromkeys(ctx.lot_y_vars, 1), deviation: 1}, lb=center)
+        # Excess cannot exceed the permitted total weight, so its contribution is < 1.
+        normalizer = req.target_weight_kg + req.weight_overflow_kg + 1
+        excess = ctx.mb.add_var(0, highspy.kHighsInf, cost=scale/normalizer)
+        ctx.mb.add_constr({ctx.weight_range: 1, excess: -1}, ub=limit)
+        return
     if strategy_code == "uniform_weights":
         assert ctx.weight_range is not None
         ctx.mb.add_cost(ctx.weight_range, scale)
@@ -1587,7 +1602,7 @@ def solve_strict_single(
             return proved
     ctx = _construct_milp_context(
         cand, req, exclude_batch_sets=exclude_batch_sets, exclude_bag_cuts=exclude_bag_cuts,
-        elastic=False, balance_weights=strategy_code == "uniform_weights", time_limit=time_limit, mip_rel_gap=0.0, mip_abs_gap=1e-8,
+        elastic=False, balance_weights=strategy_code in ("uniform_weights", "historical_recipe"), time_limit=time_limit, mip_rel_gap=0.0, mip_abs_gap=1e-8,
     )
     _apply_business_objective(ctx, cand, req, strategy_code, scale=1.0)
     if trace is not None:
@@ -1770,6 +1785,8 @@ def _rank_candidates(solutions: List[RecipeSolution], modes: List[str], eligible
             "min_overweight": sol.total_kg - req.target_weight_kg,
             "min_bloom_error": bloom, "min_visc_error": visc,
         }
+        if "historical_recipe" in modes:
+            values["historical_recipe"] = history_score(req, sol.batch_count, max(weights) - min(weights))
         for mode in modes:
             if mode not in values:
                 w = STRATEGY_PROFILES[mode][2]
@@ -1944,7 +1961,7 @@ def run_optimization_pipeline(
         else:
             slots = min(4, candidate_limit - len(solutions))
         sol_id_str = f"{req_id}-S{len(solutions) + 1}-{mode.upper()}"
-        units = {"compact_batch":"批","min_sources":"种","uniform_weights":"kg","min_pieces":"件",
+        units = {"historical_recipe":"分", "compact_batch":"批","min_sources":"种","uniform_weights":"kg","min_pieces":"件",
                  "min_overweight":"kg","min_split_weight":"kg","min_split":"袋","min_partial_batches":"批"}
         trace = SearchTrace(unit=units.get(mode,"分"),label=STRATEGY_LABELS[mode]) if independent else None
         st_code, sol, used_idx, bag_cut = solve_strict_single(

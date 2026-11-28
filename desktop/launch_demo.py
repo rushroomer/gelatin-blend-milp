@@ -55,6 +55,19 @@ def check_demo(inventory_path: Path) -> None:
         page.button(key="open_conditions").click().run()
         assert page.session_state["wizard_step"] == 2
         assert page.session_state["enabled_options"] == []
+        page.button(key="weight_preset_10").click().run()
+        assert page.checkbox(key="history_switch").value
+        page.button(key="review_conditions").click().run()
+        order_call = next(json.loads(w.value) for w in page.json if "blend_solve_v1" in w.value)
+        assert order_call["arguments"]["order"]["preferred_strategy"] == "historical_recipe"
+        page.button(key="jump_step_2").click().run()
+        page.checkbox(key="history_switch").uncheck().run()
+        page.button(key="review_conditions").click().run()
+        order_call = next(json.loads(w.value) for w in page.json if "blend_solve_v1" in w.value)
+        assert order_call["arguments"]["order"]["preferred_strategy"] == "feasible_only"
+        page.button(key="jump_step_2").click().run()
+        page.button(key="clear_requirements").click().run()
+        print("PASS matched historical default, opt-out and explicit order JSON", flush=True)
         for category, count in (("质量指标", 10), ("批次与作业", 12)):
             page.radio(key="option_category").set_value(category).run()
             options = [button for button in page.button if str(button.key).startswith("add_")]

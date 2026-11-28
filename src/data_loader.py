@@ -777,6 +777,7 @@ def parse_inventory_dataframe(
 # ============================================================================
 CORE_UNKNOWN_SPEC_REQUIRED = ("bloom_min", "bloom_max", "bloom_target", "visc_min", "visc_max", "visc_target")
 STRATEGY_LABELS = {
+    "historical_recipe": "参考历史配料习惯",
     "feasible_only": "仅满足已启用条件",
     "uniform_weights": "各批投料重量尽量一致",
     "compact_batch": "尽量少用批次",
@@ -801,6 +802,10 @@ def strategy_validation_errors(req: BlendRequest) -> List[str]:
         errors.append("停用列表包含未知质量指标。")
     elif any(f"min_{q}_error" in (req.preferred_strategies or [req.preferred_strategy]) for q in req.disabled_quality):
         errors.append("单项质量优化策略需要启用对应指标。")
+    if isinstance(req.preferred_strategies, list) and "historical_recipe" in (req.preferred_strategies or [req.preferred_strategy]):
+        from .history_habits import history_profile
+        if history_profile(req.spec, req.target_weight_kg) is None:
+            errors.append("此规格和订单重量没有可用的历史配料样本，请选择其他策略。")
     if req.preferred_strategy not in VALID_STRATEGIES:
         errors.append(
             f"偏好策略 `preferred_strategy` 值 `{req.preferred_strategy}` 非法，允许值为 {list(VALID_STRATEGIES)}。"

@@ -3,6 +3,7 @@
 import math
 from dataclasses import fields
 
+from .history_habits import history_profile
 from .capacity import FIXED_ORDER_FIELDS, capacity_report
 from .data_loader import (
     ALLOWED_REQUEST_FIELDS, OPTIONAL_QUALITY,
@@ -94,6 +95,9 @@ def _request(params, pool):
     neutral = dict(recipe_only=True, preferred_strategy="feasible_only", min_use_kg=0,
                    max_batches=max(1, len(pool)), min_split_kg=1, max_split_bags=len(pool),
                    allowed_sources=sorted({b.source for b in pool}), weight_overflow_kg=0)
+    if ("preferred_strategy" not in params and "preferred_strategies" not in params
+            and history_profile(params.get("spec"), params.get("target_weight_kg"))):
+        neutral["preferred_strategy"] = "historical_recipe"
     requested = {k.removesuffix("_target").removesuffix("_min").removesuffix("_max") for k in params}
     neutral["disabled_quality"] = [k for k in OPTIONAL_QUALITY if k not in requested]
     return apply_spec_defaults({**neutral, **params})

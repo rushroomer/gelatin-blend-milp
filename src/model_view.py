@@ -163,6 +163,7 @@ def _render_admission(req, pool, eligible, reasons, blocks, warnings):
 def objective_formula(mode, req):
     W = req.target_weight_kg
     simple = {
+        "historical_recipe": r"\min\;\left||S|-N_{50}\right|+\frac{\max(0,\Delta_X-D_{75})}{T_{\max}+1}",
         "feasible_only": r"\min 0", "compact_batch": r"\min |S|",
         "uniform_weights": r"\min \Delta_X", "min_sources": r"\min |\{g(i):x_i>0\}|",
         "min_partial_batches": r"\min\sum_{b\in S}\mathbf{1}[X_b<K_b]",

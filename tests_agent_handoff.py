@@ -119,6 +119,37 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(set(run["predicted_quality"]), expected)
                 self.assertNotIn("missing_safety_fields", run["items"][0])
 
+    def test_history_default_is_scoped_and_soft(self):
+        from src.history_habits import history_profile
+        from src.agent_tools import make_capacity_call
+
+        pool = [replace(self.pool[0], batch_id=f"LOT-{i}", source_row=i+2, stock_kg=5000,
+                        orig_weight_kg=5000, bags=[5000]) for i in range(2)]
+        snapshot = compute_inventory_snapshot_hash(pool)
+        profile = history_profile("220BL", 10000)
+        self.assertEqual((profile["n"], profile["batches"][1], profile["spread"][2]), (608, 9, 2279.75))
+        for spec, kg, extra, mode in (
+            ("220BL", 10000, {"max_batches": 2}, "historical_recipe"),
+            ("220BL", 5000, {"preferred_strategy": "feasible_only"}, "feasible_only"),
+            ("220BL", 1001, {}, "feasible_only"),
+            ("200胶囊", 10000, {}, "feasible_only"),
+        ):
+            report = execute_tool(make_solve_call(dict(spec=spec, target_weight_kg=kg, **extra), snapshot, 1), pool)
+            self.assertTrue(report["is_strictly_feasible"])
+            self.assertEqual(report["effective_request"]["preferred_strategy"], mode)
+            sol = report["solutions"][0]
+            self.assertEqual(sol["total_kg"], kg)
+            self.assertFalse(sol["qa_checks"])
+            if mode == "historical_recipe":
+                self.assertEqual(sol["ranking_objectives"][mode], 7)
+                self.assertEqual(sol["batch_count"], 2)
+                self.assertEqual(report["history_reference"]["n"], 608)
+            else:
+                self.assertNotIn("history_reference", report)
+        cap = execute_tool(make_capacity_call({"spec": "220BL"}, snapshot, max_runs=1, max_run_kg=10000), pool)
+        self.assertEqual(cap["single"]["feasible_kg"], 10000)
+        self.assertNotIn("history_reference", cap)
+
     def test_wire_validation(self):
         self.assertEqual({t["name"] for t in tool_definitions()}, {"blend_select_v1", "blend_solve_v1", "blend_capacity_v1"})
         for bad in [

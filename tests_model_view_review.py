@@ -53,7 +53,7 @@ from src.data_loader import apply_spec_defaults, load_inventory_pool, VALID_STRA
 from src.model_view import render_model
 from src.demo_examples import material_selection_order
 order = material_selection_order().canonical_business_dict()
-order.update(preferred_strategies=list(VALID_STRATEGIES), use_calibration=True)
+order.update(target_weight_kg=10000, preferred_strategies=list(VALID_STRATEGIES), use_calibration=True)
 render_model(apply_spec_defaults(order), {{}}, load_inventory_pool({str(sample)!r}))
 """
         with patch("streamlit.testing.v1.local_script_runner.asyncio.new_event_loop",
@@ -62,12 +62,12 @@ render_model(apply_spec_defaults(order), {{}}, load_inventory_pool({str(sample)!
         self.assertFalse(page.exception, page.exception)
         self.assertEqual(len(page.tabs), 5)
         equations = "\n".join(element.value for element in page.latex)
-        self.assertIn(r"3000\le T\le 3000", equations)
+        self.assertIn(r"10000\le T\le 10000", equations)
         self.assertIn(r"\le 100\ \mathrm{kg}", equations)
         self.assertIn(r"\min |S|", equations)
         self.assertIn(r"\min D_B", equations)
-        self.assertIn("6000", equations)
-        self.assertIn("150", equations)
+        self.assertIn("20000", equations)
+        self.assertIn("500", equations)
         self.assertEqual(len(page.dataframe[0].value), 14)
 
 

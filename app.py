@@ -27,6 +27,7 @@ if ROOT_DIR not in sys.path:
 from src.data_loader import (
     CORE_UNKNOWN_SPEC_REQUIRED,
     STATUTORY_SAFETY_CEILINGS,
+    SPEC_KNOWLEDGE_BASE,
     STRATEGY_LABELS,
     OPTIONAL_QUALITY,
     BatchItem,
@@ -41,6 +42,7 @@ from src.capacity_view import capacity_input, render_capacity_limits, render_cap
 from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.model_view import render_model
+from src.history_habits import history_profile
 from src.recipe_output import ingredient_rows, quality_rows_for_sheet
 from src.recipe_charts import batch_comparison_html, quality_map
 from src.demo_examples import DEMO_BATCH, DEMO_CASES, example_request, material_selection_order, narrow_capacity_order
@@ -373,7 +375,7 @@ def _show_relaxations(report):
 
 def _empty_order():
     _apply_request_settings(apply_spec_defaults({"spec": "220BL"}))
-    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, task_mode=ORDER_MODE,
+    st.session_state.update(enabled_options=[], cfg_target_weight_kg=None, task_mode=ORDER_MODE, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None, capacity_result=None,
                             cfg_preferred_strategy="feasible_only", cfg_preferred_strategies=[])
 
@@ -510,7 +512,7 @@ GROUPS = {
     "投料与主指标": {"weight_overflow_kg": "允许多投 (kg)", "bloom": "冻力 (g)", "visc": "勃氏粘度 (mPa·s)"},
     "质量指标": {"bloom_spread": "批间冻力极差", "trans_450": "450 nm 透光率下限 (%)", "trans_620": "620 nm 透光率下限 (%)", "color": "色泽上限", "moisture": "水分上限 (%)", "black": "黑点上限", "fiber": "纤维上限", "ph": "pH 范围", "cond": "电导率上限", "visc_drop": "粘度降上限 (%)"},
     "批次与作业": {"min_batches": "至少使用批次", "max_weight_spread_kg": "批间投料量差上限 (kg)", "demo_share_max": "演示批次合计占比上限 (%)", "max_batches": "最多使用批次", "max_split_bags": "最多拆袋数", "min_use_kg": "单批起配量 (kg)", "min_split_kg": "最小拆取和留存 (kg)", "locked_batches": "必选批次", "excluded_batches": "禁用批次", "allowed_sources": "允许皮种", "use_calibration": "启用皮种校准", "allow_tail_full_clear": "允许尾料整批清仓"},
-    "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k != "feasible_only"},
+    "优化策略": {k: v for k, v in STRATEGY_LABELS.items() if k not in ("feasible_only", "historical_recipe")},
 }
 NUMERIC_FIELDS = {
     "min_batches": ("min_batches", 1, 40, 1),
@@ -609,6 +611,38 @@ OPTION_HELP = {
     "allow_tail_full_clear": "某批剩余库存低于单批起配量时，允许一次用完。",
     **{k: v[1] for k, v in STRATEGY_PROFILES.items()},
 }
+
+
+def _sync_spec():
+    state = st.session_state
+    spec = state["order_spec_picker"]
+    state["cfg_spec"] = spec
+    state["base_req_dict"] = apply_spec_defaults({"spec": spec}).to_dict()
+    # Retain manually enabled attributes. Offer the new spec's starting values for inactive ones.
+    for field, value in SPEC_KNOWLEDGE_BASE[spec].items():
+        key = field.removesuffix("_min").removesuffix("_max").removesuffix("_target")
+        if key not in state["enabled_options"]:
+            state["cfg_" + field] = value
+
+
+def _render_history_default():
+    state = st.session_state
+    spec, kg = state["cfg_spec"], state["cfg_target_weight_kg"]
+    if kg is None or state["cfg_preferred_strategies"]:
+        return
+    profile = history_profile(spec, kg)
+    if not profile:
+        st.caption("该规格与重量的历史样本不足，按本单条件寻找可行配方。")
+        return
+    state["history_switch"] = state["cfg_history_enabled"]
+    st.checkbox("参考历史配料习惯", key="history_switch", on_change=_sync_history_switch)
+    n = profile["batches"][1]
+    st.caption(f"{spec} · {kg:,} kg 有 {profile['n']} 单历史记录。优先接近 {n:g} 批，"
+               f"批数同样接近时，优先选择批间投料差在 {profile['spread'][2]:,.2f} kg 以内的方案。")
+
+
+def _sync_history_switch():
+    st.session_state["cfg_history_enabled"] = st.session_state["history_switch"]
 
 
 def _render_target():
@@ -723,6 +757,9 @@ def _build_current_request(pool: List[BatchItem], *, capacity: bool = False) -> 
             setattr(req, field, neutral)
     req.use_calibration = "use_calibration" in enabled
     req.allow_tail_full_clear = "allow_tail_full_clear" in enabled
+    if (not capacity and not req.preferred_strategies and st.session_state["cfg_history_enabled"]
+            and history_profile(req.spec, req.target_weight_kg)):
+        req.preferred_strategy = "historical_recipe"
     return req
 
 
@@ -864,7 +901,10 @@ elif cur_step == 2:
             st.button("套用窄区间产量示例", on_click=_apply_capacity_example, key="capacity_example")
     else:
         with st.container(border=True):
+            state["order_spec_picker"] = state["cfg_spec"]
+            st.selectbox("订单规格", list(SPEC_KNOWLEDGE_BASE), key="order_spec_picker", on_change=_sync_spec)
             _render_target()
+            _render_history_default()
         with st.expander("试用选材对照订单"):
             st.caption("精确投入 3,000 kg，选 2–4 批，批间投料量最多相差 100 kg。比较少用皮种、少用批次和均匀投料。")
             if st.button("套用选材对照订单", key="demo_selection"):
@@ -920,6 +960,10 @@ elif cur_step == 3:
     for col, (name, value) in zip(st.columns(len(metrics)), metrics):
         col.metric(name, value)
     st.write("求解策略 · " + "、".join(STRATEGY_LABELS[mode] for mode in chosen_modes))
+    if "historical_recipe" in chosen_modes:
+        profile = history_profile(req.spec, req.target_weight_kg)
+        st.caption(f"参考 {profile['n']} 单 {req.spec} 历史配方 · 常用 {profile['batches'][1]:g} 批"
+                   f" · 批间投料差参考上限 {profile['spread'][2]:,.2f} kg")
     if req.max_weight_spread_kg is not None:
         st.write(f"选材条件 · 使用 {req.min_batches}–{req.max_batches} 批，所有入选批次的最大投料量 − 最小投料量 ≤ {req.max_weight_spread_kg:,} kg。")
     call = make_solve_call(req.canonical_business_dict(), compute_inventory_snapshot_hash(pool), MAX_DEMO_PLANS)
