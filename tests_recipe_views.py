@@ -50,6 +50,21 @@ class RecipeViews(unittest.TestCase):
         req = replace(self.req, bloom_min=229.99, bloom_target=230, bloom_max=230.01,
                       visc_min=2.849, visc_target=2.85, visc_max=2.851)
         page = batch_comparison_html(req, sol)
+        chart = quality_map(self.pool, req, sol, selected_only=True)
+        by_name = {t.name:t for t in chart.data}
+        self.assertNotIn("其他库存", by_name)
+        selected = by_name["入选半成品"]
+        self.assertEqual(dict(zip(selected.x, selected.marker.size)), {200:250, 240:750})
+        self.assertLess(chart.layout.xaxis.range[0], 200)
+        self.assertGreater(chart.layout.xaxis.range[1], 240)
+        self.assertLess(chart.layout.yaxis.range[0], 2.7)
+        self.assertGreater(chart.layout.yaxis.range[1], 2.9)
+        self.assertAlmostEqual(by_name["配方预测"].x[0], 230)
+        self.assertAlmostEqual(by_name["配方预测"].y[0], 2.85)
+        overlap = replace(sol, items=[first, replace(second, bloom=200, viscosity=2.7)])
+        bubble = quality_map(self.pool, req, overlap, selected_only=True).data[0]
+        self.assertEqual(list(bubble.marker.size), [1000])
+        self.assertTrue(all(s in bubble.customdata[0] for s in ("A", "B", "250 kg", "750 kg")))
         for text in ("250 kg · 25.0% · A", "750 kg · 75.0% · B", "低 30", "高 10",
                      "低 0.15", "高 0.05", "229.99–230.01", "<b>230</b>", "<b>2.85</b>"):
             self.assertIn(text, page)

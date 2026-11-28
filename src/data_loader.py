@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 INVENTORY_POOL_SHEET = "2_半成品库存池"
+DEFAULT_MIN_USE_KG = 500
 
 
 STATUTORY_SAFETY_CEILINGS: Dict[str, float] = {
@@ -262,7 +263,7 @@ class BlendRequest:
     max_weight_spread_kg: Optional[int] = None
     demo_share_max: float = 100.0
     max_batches: int = 7
-    min_use_kg: int = 500
+    min_use_kg: int = DEFAULT_MIN_USE_KG
     allow_tail_full_clear: bool = False
     max_split_bags: int = 1
     min_split_kg: int = 20

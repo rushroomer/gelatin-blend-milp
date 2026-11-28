@@ -135,7 +135,7 @@ class ConstraintReview(unittest.TestCase):
             for inside in (True, False):
                 with self.subTest(key=key, inside=inside):
                     offset = .1 * (1 if inside == key.endswith("_max") else -1)
-                    condition = {key:getattr(self.base,attr)+offset}
+                    condition = {key:getattr(self.base,attr)+offset, "min_use_kg": 1}
                     fixed = execute_tool(make_solve_call(dict(condition,target_weight_kg=100), snapshot, 1),pool)
                     capacity = execute_tool(make_capacity_call(condition, snapshot, max_runs=1,max_run_kg=100),pool)
                     self.assertEqual(fixed["is_strictly_feasible"], inside)
@@ -150,7 +150,7 @@ class ConstraintReview(unittest.TestCase):
                 (("A",18.,2.125),("B",6.,0.))]
         snap = compute_inventory_snapshot_hash(pool)
         def solve(**options):
-            return solve_call(pool,make_solve_call(dict(target_weight_kg=200, **options),snap,1))
+            return solve_call(pool,make_solve_call(dict(target_weight_kg=200, min_use_kg=1, **options),snap,1))
         self.assertTrue(solve(moisture_max=12.).is_strictly_feasible)
         self.assertFalse(solve(batch_moisture_max=14.).is_strictly_feasible)
         with tempfile.TemporaryDirectory() as folder:
@@ -165,7 +165,7 @@ class ConstraintReview(unittest.TestCase):
         from src.agent_tools import make_solve_call, execute_tool
         def solve(data, **order):
             pool = [replace(self.unit(k,k,w), bloom=q, unit_cost_per_kg=p) for k,w,q,p in data]
-            call = make_solve_call(dict(target_weight_kg=100,max_split_bags=0,**order),
+            call = make_solve_call(dict(target_weight_kg=100,min_use_kg=1,max_split_bags=0,**order),
                                    compute_inventory_snapshot_hash(pool),1)
             return execute_tool(call,pool)
         data=[("A",100,234,1),("B",50,236,10),("C",50,236,10),("D",100,236,12)]
@@ -192,7 +192,7 @@ class ConstraintReview(unittest.TestCase):
                           viscosity=rng.choice([2.7,2.8,2.9]),unit_cost_per_kg=rng.choice([0.,1.25,12.]))
                   for k in range(4)]
             target=rng.randint(5,11)
-            order=dict(target_weight_kg=target,weight_overflow_kg=i%4,bloom_min=229.,bloom_max=239.,
+            order=dict(target_weight_kg=target,min_use_kg=1,weight_overflow_kg=i%4,bloom_min=229.,bloom_max=239.,
                        bloom_target=234.,visc_target=2.8,visc_min=2.65,visc_max=3.1,
                        max_batches=1+i%4,max_weight_spread_kg=i%5,max_split_bags=1)
             feasible=[]
@@ -219,6 +219,19 @@ class ConstraintReview(unittest.TestCase):
                 self.assertAlmostEqual(values["precision"],min(feasible)[0],places=7)
                 self.assertEqual((values["material_cost"],s["batch_count"]),min(feasible)[1:])
                 self.assertTrue(all(stage["status"].startswith("OPTIMAL") for stage in s["priority_stages"]))
+
+    def test_default_lot_minimum_blocks_one_kg_unless_order_allows_it(self):
+        from src.agent_tools import execute_tool, make_capacity_call, make_solve_call
+        pool = [self.unit("A", "1", 999), self.unit("B", "2", 1)]
+        snapshot = compute_inventory_snapshot_hash(pool)
+        for limits, expected_mass in (({}, 999), ({"min_use_kg": 1}, 1000), ({"min_use_kg": 0}, 1000)):
+            with self.subTest(limits=limits):
+                fixed = execute_tool(make_solve_call(dict(target_weight_kg=1000, **limits), snapshot, 1), pool)
+                self.assertEqual(fixed["effective_request"]["min_use_kg"], limits.get("min_use_kg", 500))
+                self.assertEqual(fixed["is_strictly_feasible"], expected_mass == 1000)
+                capacity = execute_tool(make_capacity_call(limits, snapshot, max_runs=2, max_run_kg=1000), pool)
+                for mode in ("single", "multiple"):
+                    self.assertEqual(capacity[mode]["feasible_kg"], expected_mass)
 
     def test_confirmed_lot_hold_and_unit_specific_holds(self):
         left=self.unit("A","L1",100)

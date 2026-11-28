@@ -786,7 +786,8 @@ def export_multi_plan_excel(
             ws = wb.active if i == 1 else wb.create_sheet()
             ws.title = f"方案{i}"
             ws.append([f"方案 {i} · {sol.strategy_name}", sol.solution_id])
-            ws.append(["目标投料 (kg)", req.target_weight_kg, "实际投料 (kg)", sol.total_kg])
+            ws.append(["目标投料 (kg)", req.target_weight_kg, "实际投料 (kg)", sol.total_kg,
+                       "单批最低投料 (kg)", req.min_use_kg])
             ws.append([])
             rows = ingredient_rows(req, sol)
             ws.append(list(rows[0]))

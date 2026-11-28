@@ -6,7 +6,7 @@ from dataclasses import fields
 from .history_habits import history_profile
 from .capacity import FIXED_ORDER_FIELDS, capacity_report
 from .data_loader import (
-    ALLOWED_REQUEST_FIELDS, OPTIONAL_QUALITY,
+    ALLOWED_REQUEST_FIELDS, DEFAULT_MIN_USE_KG, OPTIONAL_QUALITY,
     BlendRequest,
     apply_spec_defaults,
     compute_inventory_snapshot_hash,
@@ -102,7 +102,7 @@ def build_order_request(params, pool):
         raise ToolCallError("INVALID_CALL", "综合质检请求请使用 recipe_only=false")
     if "allowed_sources" in params and not params["allowed_sources"] and pool:
         raise ToolCallError("INVALID_CALL", "请填写至少一种允许皮种，或省略此条件。")
-    neutral = dict(recipe_only=True, preferred_strategy="customer_priority", min_use_kg=0,
+    neutral = dict(recipe_only=True, preferred_strategy="customer_priority", min_use_kg=DEFAULT_MIN_USE_KG,
                    max_batches=max(1, len(pool)), min_split_kg=1, max_split_bags=len(pool),
                    allowed_sources=sorted({b.source for b in pool}), weight_overflow_kg=0)
     neutral["use_history_preference"] = bool(history_profile(params.get("spec"), params.get("target_weight_kg")))
@@ -129,6 +129,8 @@ def build_order_request(params, pool):
     if any(q in requested for q in params.get("disabled_quality", [])):
         raise ToolCallError("INVALID_CALL", "同一指标不能同时填写要求并停用。")
     req = apply_spec_defaults({**neutral, **params})
+    if "min_use_kg" not in params:
+        req.effective_field_sources["min_use_kg"] = "SYSTEM_DEFAULT"
     req.omitted_quality_bounds = omitted
     return req
 

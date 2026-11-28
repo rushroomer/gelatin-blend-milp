@@ -101,20 +101,17 @@ def batch_comparison_html(req, sol):
     </style>""" + f'<div class="bc-wrap" style="--bc-count:{len(scales)}">' + """<div class="bc-grid"><div class="bc-row bc-header"><div><strong>批号与投料</strong></div>""" + "".join(headers) + "</div>" + "".join(rows) + "</div></div>"
 
 
-def quality_map(pool, req, sol, *, focus=False):
+def quality_map(pool, req, sol, *, focus=False, selected_only=False):
     bloom_on = "bloom" not in req.disabled_quality
     visc_on = "visc" not in req.disabled_quality
     picked = {(it.batch_id, it.storage_unit_id, it.source_row): it for it in sol.items}
     # Bounds can be tighter than the rounded KPI labels. Plot the model's actual centroid.
     predicted_bloom, predicted_visc = _blend_prediction(req, sol)
     figure = go.Figure()
-    for selected, name, size, color in (
-        (False, "其他库存", 7, "#AAB8C4"), (True, "入选半成品", 12, "#285E82"),
-    ):
+    if not selected_only:
         xs, ys, details = [], [], []
         for batch in pool:
-            item = picked.get((batch.batch_id, batch.storage_unit_id, batch.source_row))
-            if (item is not None) != selected:
+            if (batch.batch_id, batch.storage_unit_id, batch.source_row) in picked:
                 continue
             x, y = _effective_bv(batch, req.use_calibration)
             xs.append(x)
@@ -122,12 +119,44 @@ def quality_map(pool, req, sol, *, focus=False):
             label = escape(batch.batch_id)
             if batch.storage_unit_id:
                 label += " · " + escape(batch.storage_unit_id)
-            amount = f"投料 {item.used_kg:,} kg" if item else f"库存 {batch.stock_kg:,} kg"
-            details.append(f"{label}<br>{escape(batch.source)} · {amount}")
+            details.append(f"{label}<br>{escape(batch.source)} · 库存 {batch.stock_kg:,} kg")
         if xs:
-            figure.add_scatter(x=xs, y=ys, mode="markers", name=name, text=details,
-                               marker=dict(size=size, color=color, line=dict(color="white", width=1)),
+            figure.add_scatter(x=xs, y=ys, mode="markers", name="其他库存", text=details,
+                               marker=dict(size=7, color="#AAB8C4", line=dict(color="white", width=1)),
                                hovertemplate="%{text}<br>冻力 %{x:.2f} g · 粘度 %{y:.4f} mPa·s<extra></extra>")
+
+    # Coincident measurements share a bubble; keep every issuing location in its tooltip.
+    groups = {}
+    for item in sorted(sol.items, key=lambda it: (-it.used_kg, it.batch_id, it.source_row)):
+        groups.setdefault(_effective_bv(item, req.use_calibration), []).append(item)
+    points = list(groups)
+    amounts = [sum(it.used_kg for it in groups[p]) for p in points]
+    details = {}
+    for p, amount in zip(points, amounts):
+        lines = [f"{escape(it.batch_id)} · {escape(it.storage_unit_id) if it.storage_unit_id else f'原表第 {it.source_row} 行'} · {it.used_kg:,} kg"
+                 for it in groups[p]]
+        lines.append(f"合计 {amount:,} kg · 占配方 {amount / sol.total_kg:.1%}")
+        details[p] = "<br>".join(lines)
+    labels = []
+    positions = []
+    if selected_only and len(points) <= 8:
+        # Close neighbours on the same horizontal line get labels on opposite sides.
+        span_x = max(p[0] for p in points) - min(p[0] for p in points)
+        span_y = max(p[1] for p in points) - min(p[1] for p in points)
+        for i, p in enumerate(points):
+            lots = sorted({it.batch_id for it in groups[p]})
+            labels.append(escape(lots[0]) if len(lots) == 1 else f"{len(lots)} 个批号")
+            nearby = {positions[j] for j, q in enumerate(points[:i])
+                      if abs(p[0]-q[0]) <= .16 * span_x and abs(p[1]-q[1]) <= .14 * span_y}
+            positions.append(next((v for v in ("top center", "bottom center") if v not in nearby), "top center"))
+    figure.add_scatter(x=[p[0] for p in points], y=[p[1] for p in points], name="入选半成品",
+                       mode="markers+text" if labels else "markers", text=labels or list(details.values()),
+                       textposition=positions or "top center", textfont=dict(color="#294856", size=12),
+                       customdata=list(details.values()), cliponaxis=False,
+                       marker=dict(color="#246693", opacity=.84, size=amounts, sizemode="area",
+                                   sizeref=2 * max(amounts) / 36**2, sizemin=5,
+                                   line=dict(color="white", width=1.5)),
+                       hovertemplate="%{customdata}<br>冻力 %{x:.6~f} g · 粘度 %{y:.6~f} mPa·s<extra></extra>")
 
     edge = dict(color="#278672", width=1.6)
     area = dict(fillcolor="rgba(66, 162, 133, 0.10)", line=edge, layer="below",
@@ -137,8 +166,12 @@ def quality_map(pool, req, sol, *, focus=False):
                          y0=req.visc_min, y1=req.visc_max, **area)
         if not {"bloom_target", "visc_target"}.intersection(req.omitted_quality_bounds):
             figure.add_scatter(x=[req.bloom_target], y=[req.visc_target], name="订单目标", mode="markers",
-                               marker=dict(symbol="circle-open", size=16, color="#287B69", line=dict(width=2)),
+                               marker=dict(symbol="circle-open", size=24, color="#127557", line=dict(width=3)),
                                hovertemplate="订单目标<br>%{x:g} g · %{y:g} mPa·s<extra></extra>")
+        elif "bloom_target" not in req.omitted_quality_bounds:
+            figure.add_vline(x=req.bloom_target, line=dict(color="#278672", dash="dot"), annotation_text="冻力目标")
+        elif "visc_target" not in req.omitted_quality_bounds:
+            figure.add_hline(y=req.visc_target, line=dict(color="#278672", dash="dot"), annotation_text="粘度目标")
     elif bloom_on:
         figure.add_vrect(x0=req.bloom_min, x1=req.bloom_max, **area)
         figure.add_vline(x=req.bloom_target, line=dict(color="#278672", dash="dot"))
@@ -146,17 +179,33 @@ def quality_map(pool, req, sol, *, focus=False):
         figure.add_hrect(y0=req.visc_min, y1=req.visc_max, **area)
         figure.add_hline(y=req.visc_target, line=dict(color="#278672", dash="dot"))
 
+    coincident = details.get((predicted_bloom, predicted_visc))
     figure.add_scatter(x=[predicted_bloom], y=[predicted_visc], mode="markers",
-                       name="配方预测", marker=dict(symbol="diamond", size=10, color="#BC5738",
+                       name="配方预测", marker=dict(symbol="diamond", size=12, color="#BD492B",
                                                line=dict(width=1.2, color="white")),
-                       hovertemplate="配方预测<br>%{x:.3f} g · %{y:.4f} mPa·s<extra></extra>")
-    if focus and bloom_on:
+                       text=[coincident or ""],
+                       hovertemplate="配方预测<br>%{x:.6~f} g · %{y:.6~f} mPa·s"
+                                     + ("<br>同位置半成品<br>%{text}" if coincident else "") + "<extra></extra>")
+    if selected_only:
+        for axis, metric, update, minimum_pad, prediction in (
+            (0, "bloom", figure.update_xaxes, .5, predicted_bloom),
+            (1, "visc", figure.update_yaxes, .005, predicted_visc),
+        ):
+            anchors = [p[axis] for p in points] + [prediction]
+            if metric not in req.disabled_quality:
+                anchors.extend(getattr(req, f"{metric}_{k}") for k in ("min", "target", "max")
+                               if f"{metric}_{k}" not in req.omitted_quality_bounds)
+            left, right = min(anchors), max(anchors)
+            pad = max((right - left) * .10, minimum_pad)
+            update(range=[left-pad, right+pad])
+    elif focus and bloom_on:
         figure.update_xaxes(range=_focus_range(req.bloom_min, req.bloom_max, req.bloom_target, predicted_bloom, 0.5))
-    if focus and visc_on:
+    if focus and visc_on and not selected_only:
         figure.update_yaxes(range=_focus_range(req.visc_min, req.visc_max, req.visc_target, predicted_visc, 0.005))
     figure.update_xaxes(title_text="冻力 (g)", automargin=True, zeroline=False, gridcolor="#E2E9EB")
     figure.update_yaxes(title_text="勃氏粘度 (mPa·s)", automargin=True, zeroline=False, gridcolor="#E2E9EB")
-    figure.update_layout(height=480, margin=dict(l=60, r=25, t=20, b=65),
+    figure.update_layout(height=440, margin=dict(l=52, r=22, t=20, b=64),
                          plot_bgcolor="#FCFDFC", paper_bgcolor="white", hovermode="closest",
-                         legend=dict(orientation="h", y=-0.18, x=0, font=dict(size=13)))
+                         hoverlabel=dict(align="left"), dragmode="pan",
+                         legend=dict(orientation="h", y=-0.20, x=0, font=dict(size=13)))
     return figure

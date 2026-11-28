@@ -21,6 +21,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from src.data_loader import (
+    DEFAULT_MIN_USE_KG,
     SPEC_KNOWLEDGE_BASE,
     BatchItem,
     BlendRequest,
@@ -33,7 +34,7 @@ from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.history_habits import history_profile
 from src.recipe_output import ingredient_rows, quality_rows_for_sheet
-from src.recipe_charts import batch_comparison_html
+from src.recipe_charts import batch_comparison_html, quality_map
 from src.milp_engine import OptimizationReport, RecipeSolution
 
 
@@ -160,6 +161,7 @@ ORDER_MODE = "按订单重量配料"
 CAPACITY_MODE = "测算库存可配量"
 METRICS = {"bloom": ("冻力", "g"), "visc": ("粘度", "mPa·s")}
 BATCH_LIMITS = {
+    "min_use_kg": ("每个批号最低投料（kg）", 0),
     "min_batches": ("最少使用几批", 1),
     "max_batches": ("最多使用几批", 1),
     "max_weight_spread_kg": ("两批投料最多相差多少 kg", 0),
@@ -207,12 +209,13 @@ def _empty_order():
     st.session_state.update(cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE,
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
-                            cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
+                            cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
                             cfg_weight_overflow_kg=0, capacity_result=None, solve_now=False,
                             last_report=None, last_req_sig=None, selected_sol_id=None)
 
 
 def _ensure_initialized() -> None:
+    st.session_state.setdefault("cfg_min_use_kg", DEFAULT_MIN_USE_KG)
     if "cfg_use_bloom" not in st.session_state:
         _empty_order()
         st.session_state.setdefault("pool", [])
@@ -334,6 +337,8 @@ def _build_current_request(pool, *, capacity=False):
             request.parse_errors.append(f"{label}目标应位于所填范围内，或留空仅按范围计算。")
     if request.min_batches > request.max_batches:
         request.parse_errors.append("最少使用批数不能超过最多使用批数。")
+    if not capacity and request.target_weight_kg + request.weight_overflow_kg < request.min_use_kg:
+        request.parse_errors.append(f"本单总量低于单批最低投料 {request.min_use_kg:,} kg，可在选材限制中调整。")
     return request
 
 
@@ -420,8 +425,11 @@ elif cur_step == 2:
 
     with st.expander("选材限制与备选配方" if not capacity_mode else "选材限制"):
         st.caption("批数按不同半成品批号计算。投料差比较选中批号里最重和最轻的一批。")
-        for col, (field, (label, low)) in zip(st.columns(3), BATCH_LIMITS.items()):
-            _number(col, label, field, low=low, step=1, placeholder="不限")
+        for col, (field, (label, low)) in zip(st.columns(2) + st.columns(2), BATCH_LIMITS.items()):
+            placeholder = f"默认 {DEFAULT_MIN_USE_KG} kg" if field == "min_use_kg" else "不限"
+            _number(col, label, field, low=low, step=1, placeholder=placeholder)
+            if field == "min_use_kg":
+                col.caption("同一批号分库位领料时合计。填 0 可取消下限。")
         if not capacity_mode:
             left, right = st.columns(2)
             _number(left, "最多允许多投（kg）", "weight_overflow_kg", low=0, step=1)
@@ -478,7 +486,9 @@ elif cur_step == 3:
         st.caption(f"参考 {profile['n']} 单 {req.spec} 历史配方 · 常用 {profile['batches'][1]:g} 批"
                    f" · 批间投料差参考上限 {profile['spread'][2]:,.2f} kg")
     for field, (label, _) in BATCH_LIMITS.items():
-        if field != "max_weight_spread_kg" and state["cfg_"+field] is not None:
+        if field == "min_use_kg" and req.min_use_kg:
+            st.write(f"每个入选批号至少投料 {req.min_use_kg:,} kg。")
+        if field in ("min_batches", "max_batches") and state["cfg_"+field] is not None:
             st.write(f"{label} · {state['cfg_'+field]} 批")
     if req.max_weight_spread_kg is not None:
         st.write(f"入选批号中，最多和最少投料相差不超过 {req.max_weight_spread_kg:,} kg。")
@@ -622,7 +632,12 @@ else:
             use_container_width=True,
         )
 
-    with st.expander("查看选中半成品与目标的关系"):
+    if not {"bloom", "visc"}.intersection(req.disabled_quality):
+        st.subheader("入选半成品的冻力与粘度")
+        st.caption("蓝色圆点越大，投料越多。绿色框是成品允许范围，橙色菱形是按投料量加权后的混配位置。指向圆点可查看批号和用量。")
+        st.plotly_chart(quality_map(pool, req, sol_active, selected_only=True), width="stretch",
+                        key=f"quality_map_{sol_active.solution_id}", config={"displaylogo": False, "scrollZoom": False})
+    with st.expander("查看各批投料与指标明细"):
         _render_composition_visuals(pool, req, sol_active)
     with st.expander("查看求解过程"):
         render_replay(report.to_agent_dict())

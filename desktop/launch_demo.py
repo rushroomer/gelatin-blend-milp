@@ -73,7 +73,8 @@ def check_demo(inventory_path: Path) -> None:
         for field in ("bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"):
             assert order[field] == SPEC_KNOWLEDGE_BASE["240BL"][field]
         assert set(order) == {"recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
-                              "max_weight_spread_kg","bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"}
+                              "min_use_kg","max_weight_spread_kg","bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"}
+        assert order["min_use_kg"] == 500
         assert order["spec"] == "240BL" and order["max_weight_spread_kg"] == 120
         print("PASS all spec switches refresh both metrics and preserve batch limits; wire values verified",flush=True)
         page.button(key="jump_step_2").click().run()
@@ -91,6 +92,9 @@ def check_demo(inventory_path: Path) -> None:
         report = page.session_state["last_report"]
         assert not page.exception and page.session_state["wizard_step"] == 4 and report.is_strictly_feasible
         plan = report.solutions[0]
+        assert min(plan.lot_weights_kg.values()) >= 500
+        charts = [json.loads(widget.proto.spec) for widget in page.get("plotly_chart")]
+        assert any(any(t.get("name") == "入选半成品" for t in chart["data"]) for chart in charts)
         assert plan.total_kg == 1000 and {q.metric_key for q in plan.qa_checks} == {"bloom","viscosity"}
         payload = json.loads(page.json[0].value)
         assert payload == report.to_agent_dict()
@@ -112,6 +116,7 @@ def check_demo(inventory_path: Path) -> None:
         assert not page.exception and report.is_strictly_feasible
         assert sorted(report.solutions[0].lot_weights_kg.values()) == [500,500]
         assert not report.solutions[0].qa_checks
+        assert not any("入选半成品" in widget.proto.spec for widget in page.get("plotly_chart"))
         print("PASS weight-only order, two lots at 500 kg each",flush=True)
 
 

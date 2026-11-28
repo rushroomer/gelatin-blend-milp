@@ -110,7 +110,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 | trans_450_min、trans_620_min | 两种波长分别满足 Σ(库存指标 − 对应下限) × x ≥ 0 |
 | min_batches、max_batches | 不同入选批号数满足上下限 |
 | max_weight_spread_kg | 仅比较 S，所有入选批号的最大 X 减最小 X ≤ 上限 |
-| min_use_kg、allow_tail_full_clear | 每个入选批号满足起配量；允许尾料清仓时，结余低于起配量的批号须取尽才可入选 |
+| min_use_kg、allow_tail_full_clear | 定量和产量测算默认每套每个入选批号至少投 500 kg，同批号跨库位合计。小试可显式传其他整数 kg，0 取消下限。默认关闭尾料清仓，显式允许时，库存不足起配量的批号须取尽才可入选 |
 | locked_batches、excluded_batches、allowed_sources | 必选批号至少贡献一份投料；禁用批号和不允许的皮种从候选中排除 |
 | demo_share_max | 标记批次的合计投料 ≤ T × 上限百分比 |
 | max_split_bags、min_split_kg | 限制部分取用袋数；每袋取出量和余量都须达到下限。库存按实袋核减 |

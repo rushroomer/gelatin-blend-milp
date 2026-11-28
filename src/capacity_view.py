@@ -49,6 +49,8 @@ def render_capacity_review(pool, request, call, problem, go_to_step):
     cols[0].metric("库存结余", f"{sum(b.stock_kg for b in pool):,} kg")
     cols[1].metric("每套投料", f"{minimum or 0:,}–{maximum:,} kg" if maximum else f"至少 {minimum or 0:,} kg")
     cols[2].metric("配方套数上限", f"{runs} 套" if runs else "不限")
+    if request.min_use_kg:
+        st.caption(f"每套配方内，每个入选批号至少投料 {request.min_use_kg:,} kg。")
     quality = [f"{r['指标']} {r['生效界限']} {r['单位']}" for r in quality_rows(request) if r["本单状态"] == "启用"]
     if quality:
         st.write("本单指标 · " + "　｜　".join(quality))
