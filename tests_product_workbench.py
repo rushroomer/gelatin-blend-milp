@@ -83,6 +83,25 @@ class ProductWorkbench(unittest.TestCase):
             )
         ]
 
+    def test_cost_lock_uses_physical_integer_kilograms(self):
+        data = (
+            "批号,皮种,结余数量,分别数量,冻力,粘度,单价（元/kg）\n"
+            "B-101,酸法牛皮,1200,600+600,220,2.9,33\n"
+            "B-102,碱法牛皮,1200,600+600,240,3.2,40\n"
+            "B-103,酸法牛皮,900,450+450,230,3.05,35\n"
+            "P-201,猪皮,800,400+400,205,2.6,29\n"
+        ).encode("utf-8-sig")
+        pool = read_inventory(data, "teaching.csv")
+        order = dict(spec="客户自定", target_weight_kg=1000, min_use_kg=100,
+                     bloom_min=228, bloom_target=235, bloom_max=242,
+                     visc_min=3.0, visc_target=3.10, visc_max=3.24,
+                     allowed_sources=["碱法牛皮", "酸法牛皮"], use_history_preference=False)
+        report = solve_call(pool, make_solve_call(order, compute_inventory_snapshot_hash(pool), 1, 8))
+        self.assertTrue(report.is_strictly_feasible, report.blocking_errors)
+        solution = report.solutions[0]
+        self.assertEqual({i.batch_id: i.used_kg for i in solution.items}, {"B-102": 500, "B-103": 500})
+        self.assertEqual(solution.ranking_objectives["material_cost"], 37500)
+
     def test_weighted_precheck_and_single_sided_orders(self):
         p = self.pool
         r = precheck(p, target_weight_kg=301)

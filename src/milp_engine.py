@@ -1652,6 +1652,7 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
     labels["rotation"], units["rotation"] = rotation_label, "天·kg"
     records = [{"key": k, "label": labels[k], "status": "NOT_RUN"} for k, _ in stages]
     best = None
+    physical_integer_vars = set(ctx.x_vars) | {i for i, discrete in enumerate(model.col_is_int) if discrete}
     for (key, terms), record in zip(stages, records):
         fractional = key == "precision" and bool(req.weight_overflow_kg)
         ratio = 0.
@@ -1680,8 +1681,11 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
                     return _SolveOutcome("SOLVER_ERROR", None), records
                 best.status = "FEASIBLE_TIME_LIMIT"
                 return best, records
-            value = math.fsum(out.values[i] * c for i,c in terms.items())
-            mass = sum(out.values[i] for i in ctx.x_vars)
+            # Lot-weight columns are continuous aliases of integer bag allocations.
+            # A tiny primal residual scaled by price can exclude the incumbent at the next stage.
+            value = math.fsum((round(out.values[i]) if i in physical_integer_vars else out.values[i]) * c
+                              for i, c in terms.items())
+            mass = sum(round(out.values[i]) for i in ctx.x_vars)
             score = value / mass if key == "precision" else value
             # A limited ratio iteration can return a worse witness than its starting point.
             if not fractional or best is None or "value" not in record or score <= record["value"]:
