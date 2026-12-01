@@ -216,7 +216,7 @@ def _show_relaxations(report):
 
 def _empty_order():
     _load_spec("220BL")
-    st.session_state.update(**workbench.base_state(), approval_stamp=None, cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE, trial_metadata={},
+    st.session_state.update(**workbench.base_state(), cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE, trial_metadata={},
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
                             cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
@@ -248,7 +248,23 @@ def _read_uploaded_inventory() -> None:
         state["inventory_upload_error"] = str(exc) if isinstance(exc, ValueError) else "无法读取此库存文件，请核对格式。"
         return
     state.update(pool=pool, inventory_file_name=upload.name, inventory_bytes=raw, inventory_upload_error=None,
-                 wizard_step=1, upload_checks=checks, solve_now=False, balance_export=None)
+                 wizard_step=2 if pool else 1, upload_checks=checks, solve_now=False, balance_export=None)
+
+
+def _load_example():
+    data_dir = Path(ROOT_DIR) / "src"
+    stock = (data_dir / "example_inventory.csv").read_bytes()
+    sample = json.loads((data_dir / "example_order.json").read_text(encoding="utf-8"))["order"]
+    _empty_order()
+    _load_spec(sample["spec"])
+    state = st.session_state
+    for metric in METRICS:
+        for part in ("min", "target", "max"):
+            field = f"{metric}_{part}"
+            state["cfg_" + field] = sample.get(field)
+    state.update(pool=read_inventory(stock, "演示库存 A.csv"), inventory_file_name="演示库存 A.csv",
+                 inventory_bytes=stock, inventory_upload_error=None, cfg_target_weight_kg=sample["target_weight_kg"],
+                 cfg_min_use_kg=sample["min_use_kg"], cfg_history_enabled=False, wizard_step=3, solve_now=True)
 
 
 def _load_historical_order():
@@ -278,6 +294,11 @@ def _render_upload(pool: List[BatchItem]) -> None:
         key="wiz_upload", on_change=_read_uploaded_inventory,
         help="只读取第一张工作表，请将半成品库存放在最左侧。",
     )
+    if pool:
+        def clear_inventory():
+            st.session_state.pop("wiz_upload", None)
+            _read_uploaded_inventory()
+        st.button("清空当前库存", key="clear_inventory", on_click=clear_inventory)
     if st.session_state.get("inventory_upload_error"):
         st.error(st.session_state["inventory_upload_error"])
         sample_path = Path(ROOT_DIR) / "演示用半成品库存表.xlsx"
@@ -285,7 +306,7 @@ def _render_upload(pool: List[BatchItem]) -> None:
             st.download_button("下载库存模板", sample_path.read_bytes(), sample_path.name, on_click="ignore")
         if pool: st.caption("继续使用上一次成功加载的库存及订单要求。")
     if not pool:
-        st.caption("读取第一张工作表。首次试用可选择随包的《演示用半成品库存表.xlsx》。")
+        st.button("用内置库存生成示例配方", key="quick_example", type="primary", on_click=_load_example)
         if TRIAL_STOCK.is_file() and TRIAL_CALL.is_file():
             st.button("试算历史订单 · 160BL 纯牛皮 10 吨", key="load_historical_order", on_click=_load_historical_order)
         comparison = TRIAL_DIR / "五张订单_MILP自由配料对照.xlsx"
@@ -443,19 +464,6 @@ state = st.session_state
 capacity_mode = state["task_mode"] == CAPACITY_MODE
 ready = state["cfg_target_weight_kg"] is not None
 req = _build_current_request(pool, capacity=capacity_mode) if pool and (ready or capacity_mode) else None
-# A signed product brief belongs to its saved requirements, independently of the inventory.
-if state.cfg_brief.get("confirmed"):
-    from src.product_requirements import product_template
-    terms = product_template(_order_fields(False),state.cfg_patches,state.cfg_plan_limit,state.cfg_budget)
-    terms["order"]["product_brief"] = {k:v for k,v in state.cfg_brief.items() if k != "confirmed"}
-    stamp = json.dumps(terms, ensure_ascii=False, sort_keys=True)
-    if state.get("approval_stamp") not in (None,stamp):
-        state.cfg_brief["confirmed"] = False
-        state.approval_stamp = None
-    else:
-        state.approval_stamp = stamp
-else:
-    state.approval_stamp = None
 live_order, limit, budget, _ = _effective_fields(capacity_mode)
 snapshot = compute_inventory_snapshot_hash(pool)
 signature = (live_order, snapshot, limit, budget)
@@ -466,15 +474,15 @@ if capacity_mode:
     current_result = bool(cap_call and saved_capacity and saved_capacity[0] == cap_call)
 else:
     current_result = req is not None and state.get("last_req_sig") == signature
-step_titles = ("库存", "订单要求", "核对条件", "配方结果")
+step_titles = ((1, "库存"), (2, "订单要求"), (4, "配方结果"))
 requested_step = None
 
-for step, (column, title) in enumerate(zip(st.columns(4), step_titles), 1):
+for column, (step, title) in zip(st.columns(3), step_titles):
     if column.button(
-        f"{step}. {title}",
+        title,
         key=f"jump_step_{step}",
         disabled=(step > 1 and not pool) or (step == 4 and not current_result),
-        type="primary" if step == cur_step else "secondary",
+        type="primary" if step == (2 if cur_step == 3 else cur_step) else "secondary",
         width="stretch",
     ):
         requested_step = step
@@ -495,7 +503,8 @@ if cur_step == 1:
         if st.button("下一步 · 填写配料要求", key="open_conditions", type="primary"):
             _go_to_step(2)
 elif cur_step == 2:
-    st.subheader("填写配料要求")
+    st.subheader("订单要求")
+    st.caption(f"库存 · {state.inventory_file_name} · {len(pool)} 条")
     if state.get("trial_metadata", {}).get("batch_no") == "2204116":
         st.caption("历史订单 2204116 · " + state["trial_metadata"]["order_note"] +
                    " 初始冻力和粘度取历史配方加权值，各允许 ±1%。")
@@ -515,7 +524,6 @@ elif cur_step == 2:
     def switch_task():
         state["task_mode"] = state["mode_picker"]
     st.radio("你想计算什么？", [ORDER_MODE, CAPACITY_MODE], horizontal=True, key="mode_picker", on_change=switch_task)
-    workbench.render_product(_load_spec)
     state["order_spec_picker"] = state["cfg_spec"]
     st.radio("订单规格", [*SPEC_KNOWLEDGE_BASE, CUSTOM_SPEC], horizontal=True, key="order_spec_picker",
                  on_change=lambda: _load_spec(state["order_spec_picker"]))
@@ -527,6 +535,13 @@ elif cur_step == 2:
     for panel, metric in zip(st.columns(2), METRICS):
         _metric_editor(panel, metric, capacity_mode)
 
+    problem = cap_problem if capacity_mode else (" ".join(preflight["errors"]) if preflight else None)
+    if problem:
+        st.warning(problem)
+    if st.button("测算库存可配量" if capacity_mode else "生成配方单", key="solve_order_now", type="primary",
+                 disabled=bool(problem) or (not capacity_mode and not ready)):
+        state["solve_now"] = True
+        _go_to_step(3)
     with st.expander("选材限制与备选配方" if not capacity_mode else "选材限制"):
         st.caption("批数按不同半成品批号计算。投料差比较选中批号里最重和最轻的一批。")
         for col, (field, (label, low)) in zip(st.columns(2) + st.columns(2), BATCH_LIMITS.items()):
@@ -553,11 +568,6 @@ elif cur_step == 2:
     if not capacity_mode:
         workbench.render_patches(pool)
         workbench.transfer_ui(_order_fields, _empty_order, _load_spec)
-    problem = cap_problem if capacity_mode else (" ".join(preflight["errors"]) if preflight else None)
-    if preflight:
-        workbench.render_preflight(preflight)
-    elif problem:
-        st.warning(problem)
     if not current_result and state.get("last_report"):
         old = state.last_report
         with st.expander("上次配方 · 条件或库存已变更"):
@@ -570,15 +580,11 @@ elif cur_step == 2:
     if requested_step is not None and requested_step != cur_step:
         _go_to_step(requested_step)
 
-    action, review, reset = st.columns(3)
-    reset.button("重填订单", key="clear_requirements", on_click=_empty_order)
-    needs_review = bool(state.cfg_patches or req and req.style_profile)
-    if action.button("测算库存可配量" if capacity_mode else "核对并生成配方" if needs_review else "生成配方单", key="solve_order_now", type="primary",
-                     disabled=bool(problem) or (not capacity_mode and not ready)):
-        state["solve_now"] = capacity_mode or not needs_review
-        _go_to_step(3)
-    if review.button("核对本单条件", key="review_conditions"):
-        _go_to_step(3)
+    with st.expander("订单工具与重填"):
+        review, reset = st.columns(2)
+        if review.button("查看订单条件与工具输入", key="review_conditions"):
+            _go_to_step(3)
+        reset.button("重填订单", key="clear_requirements", on_click=_empty_order)
 
 elif cur_step == 3:
     if capacity_mode:
@@ -605,12 +611,6 @@ elif cur_step == 3:
     sort_labels = ["优先使用指定库位"] if req.style_profile.get("preferred_storage_units") else []
     sort_labels.extend([OBJECTIVES[k] for k in priorities] if priorities else ["目标偏差", "原料成本", "使用批数"])
     st.caption("排序 · " + " → ".join(sort_labels))
-    if req.product_brief:
-        from src.product_requirements import finished_check_text
-        st.write("产品需求 · " + " · ".join(str(v) for k,v in req.product_brief.items() if v and k not in ("confirmed","finished_check")))
-        if req.product_brief.get("finished_check"):
-            st.write("成品实测验收 · "+finished_check_text(req.product_brief))
-        st.caption("产品方已确认" if req.product_brief.get("confirmed") else "需求草案 · 可试算")
     if req.style_profile:
         for m, (label,unit) in METRICS.items():
             if m in req.style_profile.get("headroom",{}) or m in req.style_profile.get("safety_margin",{}):
@@ -639,12 +639,8 @@ elif cur_step == 3:
 
     workbench.render_preflight(preflight)
     blocked = bool(preflight["errors"])
-    if (not blocked and "cost_first" in priorities and
-            (req.style_profile.get("safety_margin") or req.style_profile.get("headroom"))):
-        st.info("本单先满足所选余量，再在这个范围内比较成本。")
-        blocked = not st.checkbox("已核对本次余量与成本要求",key=f"ack_style_{snapshot}_{hash(json.dumps(live_order,sort_keys=True,ensure_ascii=False))}")
     direct = state.pop("solve_now", False)
-    if (st.button("确认并求解", key="start_solve", type="primary", disabled=blocked) or direct) and not blocked:
+    if (st.button("生成配方单", key="start_solve", type="primary", disabled=blocked) or direct) and not blocked:
         with st.spinner(f"正在核对库存并求解配方 · 时限 {budget} 秒", show_time=True):
             try:
                 report = run_with_live_progress(solve_call, pool, call)
@@ -786,7 +782,7 @@ else:
         col.metric(check.metric_name, f"{check.predicted_value:g} {check.unit}",
                    delta=f"距目标 {delta:+.4g}" if delta is not None else None, delta_color="off")
     if len(ids) > 1:
-        with st.expander("并排比较本次配方", expanded=True):
+        with st.expander("并排比较本次配方"):
             st.dataframe([workbench.comparison_row(req,s,f"方案 {i}") for i,s in enumerate(report.solutions,1)],
                          hide_index=True,width="stretch")
     compared = state.get("scenario_sets",{}).get(state.get("scenario_key"),{})
@@ -812,7 +808,7 @@ else:
             file_name="产物搭配方案输出.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
-            use_container_width=True,
+            use_container_width=True, on_click="ignore",
         )
 
     production_excel = export_simulated_production_form(req, sol_active)

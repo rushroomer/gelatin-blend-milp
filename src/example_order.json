@@ -1,0 +1,19 @@
+{
+  "schema": "gelatin.product-requirements.v1",
+  "order": {
+    "spec": "客户自定",
+    "target_weight_kg": 1200,
+    "weight_overflow_kg": 0,
+    "use_history_preference": false,
+    "bloom_min": 210.0,
+    "bloom_target": 230.0,
+    "bloom_max": 245.0,
+    "visc_min": 2.6,
+    "visc_target": 3.05,
+    "visc_max": 3.3,
+    "min_use_kg": 500
+  },
+  "requirements": [],
+  "max_solutions": 1,
+  "solve_budget_seconds": 20
+}

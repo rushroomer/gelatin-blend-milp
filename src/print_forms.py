@@ -34,6 +34,8 @@ def alignment_page(order, patches, confirmed=False):
     rows = []
 
     def add(key, value):
+        if value in (None, ""):
+            return
         rows.append(
             "<tr><th>"
             + escape(key)
@@ -43,8 +45,8 @@ def alignment_page(order, patches, confirmed=False):
         )
 
     add("用途与产品", " · ".join(filter(None, (brief.get("use"), brief.get("variant")))))
-    add("规格 / 确认记录", brief.get("reference"))
-    add("状态", "产品方已确认" if confirmed and brief.get("reference") else "待产品方核对")
+    if brief.get("reference"):
+        add("订单参考", brief["reference"])
     add("规格", order.get("spec"))
     for metric, label in METRIC_LABELS.items():
         unit = "g" if metric == "bloom" else "mPa·s"
@@ -78,19 +80,11 @@ def alignment_page(order, patches, confirmed=False):
         add("补充要求", "，".join(p["text"] for p in patches))
     if brief.get("finished_check"):
         add("成品实测验收项", finished_check_text(brief))
-    elif brief.get("use") in ("胶囊", "糖果"):
-        add(
-            "产品方确认是否适用",
-            "胶囊崩解时间（min）及试验方法"
-            if brief["use"] == "胶囊"
-            else "糖果成品质构硬度、单位及试验方法",
-        )
     add("成品 / 工艺验收", brief.get("acceptance"))
     add("生产备注", order.get("order_note"))
-    add("产品方确认人 / 日期", "____________________")
     return page(
-        "明胶产品需求核对单",
-        "<h1>明胶产品需求核对单</h1><p>请核对验收范围、指标单位、检测方法和来源限制。签定规格后可按同一份需求试算不同库存。</p><table><colgroup><col style='width:32%'><col></colgroup>"
+        "配料订单条件",
+        "<h1>配料订单条件</h1><table><colgroup><col style='width:32%'><col></colgroup>"
         + "".join(rows)
         + "</table>",
     )

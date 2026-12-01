@@ -18,12 +18,18 @@ def check_demo(inventory_path: Path) -> None:
     with patch("streamlit.testing.v1.local_script_runner.asyncio.new_event_loop", side_effect=asyncio.BaseEventLoop):
         page = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
         assert not page.exception and page.button(key="jump_step_2").proto.disabled
+        page.button(key="quick_example").click().run()
+        sample_recipe = page.session_state["last_report"].solutions[0]
+        assert dict(sample_recipe.lot_weights_kg) == {"B-101": 600, "B-102": 600}
+        assert page.session_state["wizard_step"] == 4
+        print("PASS standalone built-in order, two lots of 600 kg", flush=True)
+        page = AppTest.from_file(str(ROOT / "app.py"), default_timeout=25).run()
         page.file_uploader[0].set_value((
             inventory_path.name,
             inventory_path.read_bytes(),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )).run()
-        assert not page.exception and page.session_state["wizard_step"] == 1
+        assert not page.exception and page.session_state["wizard_step"] == 2
         assert len(page.session_state["pool"]) == 38
         from dataclasses import replace
         from src.demo_examples import DEMO_BATCH, demo_order
@@ -38,17 +44,17 @@ def check_demo(inventory_path: Path) -> None:
         multiple=execute_tool(call,three)["multiple"]
         assert multiple["status"]=="OPTIMAL" and multiple["feasible_kg"]==300 and len(multiple["recipes"])==3
         print("PASS unlimited capacity from packaged solver",flush=True)
+        page.button(key="jump_step_1").click().run()
         assert len(page.dataframe[0].value) == 38
         assert not next(item for item in page.expander if item.label == "核对库存明细").proto.expanded
-        page.file_uploader[0].set_value(None).run()
+        page.button(key="clear_inventory").click().run()
         assert page.session_state["wizard_step"] == 1 and not page.session_state["pool"]
         page.file_uploader[0].set_value((
             inventory_path.name,
             inventory_path.read_bytes(),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )).run()
-        assert not page.exception and page.session_state["wizard_step"] == 1
-        page.button(key="open_conditions").click().run()
+        assert not page.exception and page.session_state["wizard_step"] == 2
         assert page.session_state["wizard_step"] == 2
         from src.data_loader import SPEC_KNOWLEDGE_BASE
         for metric in ("bloom", "visc"):
@@ -125,13 +131,14 @@ def check_demo(inventory_path: Path) -> None:
         assert not report.solutions[0].qa_checks
         assert not any("入选半成品" in widget.proto.spec for widget in page.get("plotly_chart"))
         print("PASS weight-only order, two lots at 500 kg each",flush=True)
-        # Two stock snapshots use one signed product requirement sheet.
+        # Reuse one ordinary order across two inventory snapshots.
         user = AppTest.from_file(str(ROOT / "app.py"),default_timeout=35).run()
         csv_a = "批号,皮种,结余数量,分别数量,冻力,粘度,检验日期\nA,酸法牛皮,1000,1000,225,3,2022-04-01\nB,猪皮,1000,1000,210,2.5,2022-04-02\n".encode("utf-8-sig")
         def upload_stock(name, data):
             user.file_uploader(key="wiz_upload").set_value((name,data,"text/csv")).run()
             assert not user.exception
         upload_stock("甲库存.csv",csv_a)
+        user.button(key="jump_step_1").click().run()
         upload_stock("误传.csv","备注\n没有库存列".encode("utf-8-sig"))
         assert len(user.session_state["pool"])==2 and user.session_state["inventory_file_name"]=="甲库存.csv"
         user.button(key="open_conditions").click().run()
@@ -140,35 +147,28 @@ def check_demo(inventory_path: Path) -> None:
         user.button(key="review_conditions").click().run()
         assert user.button(key="start_solve").proto.disabled
         user.button(key="jump_step_2").click().run()
-        user.radio(key="wb_product_use").set_value("胶囊").run()
-        assert any(e.label=="参考同用途的历史生产单" for e in user.expander)
-        user.radio(key="wb_product_use").set_value("糖果").run()
-        assert user.number_input(key="number_bloom_min").value is None
+        assert not any(w.key == "wb_product_use" for w in user.radio)
+        assert not any(w.key == "brief_confirmed" for w in user.checkbox)
+        user.radio(key="order_spec_picker").set_value("客户自定").run()
         user.number_input(key="number_target_weight_kg").set_value(1000).run()
         user.number_input(key="number_bloom_min").set_value(220.).run()
         user.number_input(key="number_visc_min").set_value(2.8).run()
-        user.text_input(key="brief_reference").set_value("DEMO-QA").run()
-        user.text_input(key="brief_variant").set_value("软糖").run()
         user.text_area(key="patch_draft").set_value("只使用牛皮，30秒内给结果").run()
         user.button(key="parse_requirements").click().run()
-        user.checkbox(key="brief_confirmed").check().run()
         user.button(key="solve_order_now").click().run()
-        assert user.session_state["wizard_step"]==3
-        wire=json.loads(user.json[0].value)["arguments"]
-        assert wire["solve_budget_seconds"]==30 and wire["order"]["allowed_sources"]==["酸法牛皮"]
-        assert wire["order"]["product_brief"]["confirmed"] and "bloom_max" not in wire["order"]
-        user.button(key="start_solve").click().run()
+        assert user.session_state["wizard_step"] == 4
         assert not user.exception and user.session_state["last_report"].is_strictly_feasible
+        req = user.session_state["last_req"]
+        assert req.allowed_sources == ["酸法牛皮"] and not req.product_brief
         user.button(key="jump_step_1").click().run()
         upload_stock("乙库存.csv",csv_a.replace(b"225",b"200"))
-        user.button(key="open_conditions").click().run()
-        assert user.session_state["cfg_brief"]["confirmed"] and user.session_state["cfg_target_weight_kg"]==1000
+        assert user.session_state["wizard_step"] == 2 and user.session_state["cfg_target_weight_kg"]==1000
         assert user.button(key="solve_order_now").proto.disabled and any("上次配方" in e.label for e in user.expander)
         user.number_input(key="number_bloom_min").set_value(190.).run()
-        assert not user.session_state["cfg_brief"]["confirmed"] and not user.button(key="solve_order_now").proto.disabled
+        assert not user.button(key="solve_order_now").proto.disabled
         user.button(key="delete_patch_0").click().run()
         assert len(user.session_state["cfg_patches"])==1
-        print("PASS product confirmation, optional one-sided limits, invalid upload recovery, inventory swap, order patches and stale results",flush=True)
+        print("PASS direct solve with optional one-sided limits, invalid upload recovery, inventory swap, order patches and stale results",flush=True)
         historical = ROOT / "演示交付" / "历史订单试算" / "历史订单2204116_工具调用.json"
         if historical.is_file():
             expected = json.loads(historical.read_text(encoding="utf-8"))

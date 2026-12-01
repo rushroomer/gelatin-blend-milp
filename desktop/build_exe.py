@@ -51,8 +51,8 @@ def add_tree(bundle: ZipFile, source: Path, target: str, excluded: set[str]) -> 
 def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     # Explicit release inputs keep local outputs, customer documents and caches out.
     files = [PROJECT / name for name in (
-        "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py", "historical_free_search.py",
-        "blend_tool.py", "history_windows.py", "learn_history.py", "historical_response_study.py", "src/product_history.json", "src/history_profiles.json", "README.md", "requirements.txt",
+        "VERSION", "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py", "historical_free_search.py",
+        "blend_tool.py", "history_windows.py", "learn_history.py", "historical_response_study.py", "src/product_history.json", "src/history_profiles.json", "src/example_inventory.csv", "src/example_order.json", "README.md", "requirements.txt",
         "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
@@ -60,6 +60,8 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
                             ("demo_data", "*.xlsx"), ("solver_wheels", "*.whl")):
         files.extend(sorted((PROJECT / folder).glob(pattern)))
     files.extend([DESKTOP / "record_tutorial.cjs", DESKTOP / "tutorial.html"])
+    files.extend(sorted(p for p in (PROJECT / "web").glob("*") if p.is_file()))
+    files.extend(sorted((PROJECT / "演示交付" / "流程与效果图").glob("*.png")))
     if TUTORIAL.is_file():
         files.append(TUTORIAL)
     if ARCHIVED_REPLAY.is_file():
@@ -93,6 +95,7 @@ def main() -> None:
             add_tree(bundle, BASE_PYTHON / "Lib", "python/Lib", BASE_SKIP)
             add_tree(bundle, BASE_PYTHON / "DLLs", "python/DLLs", {"__pycache__"})
             add_tree(bundle, Path(sys.prefix, "Lib", "site-packages"), "python/Lib/site-packages", PACKAGES_SKIP)
+            bundle.write(PROJECT / "VERSION", "VERSION")
             bundle.write(PROJECT / "app.py", "app.py")
             if TUTORIAL.is_file():
                 bundle.write(TUTORIAL, TUTORIAL.relative_to(PROJECT))
@@ -104,6 +107,8 @@ def main() -> None:
             if FREE_SEARCH_REPORT.is_file():
                 bundle.write(FREE_SEARCH_REPORT, FREE_SEARCH_REPORT.relative_to(PROJECT))
             bundle.write(PROJECT / "演示用半成品库存表.xlsx", "演示用半成品库存表.xlsx")
+            for name in ("example_inventory.csv", "example_order.json"):
+                bundle.write(PROJECT / "src" / name, "src/" + name)
             bundle.write(PROJECT / "src" / "product_history.json", "src/product_history.json")
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
@@ -115,7 +120,17 @@ def main() -> None:
         with payload.open("rb") as source:
             build_id = hashlib.file_digest(source, "sha256").hexdigest()[:20]
         version = temp / "BuildVersion.cs"
-        version.write_text(f'internal static class BuildVersion {{ internal const string Id = "{build_id}"; }}', encoding="ascii")
+        release = (PROJECT / "VERSION").read_text(encoding="ascii").strip()
+        parts = [int(piece) for piece in release.split(".")]
+        if not 3 <= len(parts) <= 4 or any(n < 0 or n > 65534 for n in parts):
+            raise ValueError("VERSION should contain three or four numeric Windows version components")
+        numeric = ".".join(map(str, parts + [0] * (4 - len(parts))))
+        version.write_text(
+            f'[assembly: System.Reflection.AssemblyFileVersion("{numeric}")]\n'
+            f'[assembly: System.Reflection.AssemblyInformationalVersion("{release}")]\n'
+            f'internal static class BuildVersion {{ internal const string Id = "{build_id}"; }}',
+            encoding="ascii",
+        )
         exe = temp / "明胶配方演示.exe"
         subprocess.run([
             str(framework / "csc.exe"), "/nologo", "/target:winexe", "/platform:x64",

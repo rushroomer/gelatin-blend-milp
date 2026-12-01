@@ -3,14 +3,13 @@
 import re
 from copy import deepcopy
 
-USES = ("通用配料", "胶囊", "糖果")
 CUSTOM_SPEC = "客户自定"
 FINISHED_CHECKS = {"胶囊": ("崩解时间", ("min",)), "糖果": ("成品质构硬度", ("N", "gf"))}
 BRIEF_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "use": {"enum": list(USES)},
+        "use": {"type": "string"},
         "variant": {"type": "string"},
         "reference": {"type": "string"},
         "method": {"type": "string"},
@@ -69,8 +68,7 @@ def brief_errors(brief):
     if not brief:
         return []
     if (
-        brief.get("use") not in USES
-        or type(brief.get("confirmed", False)) is not bool
+        type(brief.get("confirmed", False)) is not bool
         or any(
             not isinstance(value, str) or len(value) > 1000
             for k, value in brief.items()
@@ -84,7 +82,7 @@ def brief_errors(brief):
         from math import isfinite
 
         rule = brief["finished_check"]
-        expected = FINISHED_CHECKS.get(brief["use"])
+        expected = FINISHED_CHECKS.get(brief.get("use"))
         if (
             not expected
             or not isinstance(rule, dict)
@@ -102,8 +100,6 @@ def brief_errors(brief):
             and bounds[0] > bounds[1]
         ):
             return ["请补全成品验收值及单位，下限应小于或等于上限。"]
-    if brief.get("confirmed") and not brief.get("reference", "").strip():
-        return ["标记产品方已确认时，请填写规格单编号、版本或确认记录。"]
     return []
 
 
@@ -237,7 +233,7 @@ def read_template(obj):
     if any(order.get(k, 0) < 0 for k in ("min_use_kg", "weight_overflow_kg")):
         raise ValueError("起配量和超投量须为非负数。")
     if brief_errors(order.get("product_brief", {})):
-        raise ValueError("产品需求单的确认记录或用途无效。")
+        raise ValueError("订单补充条件无效。")
     if (
         type(obj["max_solutions"]) is not int
         or not 1 <= obj["max_solutions"] <= 10

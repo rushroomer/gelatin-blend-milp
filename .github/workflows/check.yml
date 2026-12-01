@@ -15,3 +15,6 @@ jobs:
       - run: python tests_capacity.py
       - run: python tests_product_workbench.py
       - run: python tests_blend_pressure.py --count 80 --seed 20261127
+      - run: python web/check.py --project . --output web-check.json
+      - run: node web/check.cjs web-check.json
+      - run: python web/build.py local-demo.html

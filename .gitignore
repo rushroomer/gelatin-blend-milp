@@ -26,16 +26,6 @@ __pycache__/
 /implementation_plan.md
 /QA.md
 
-# The offline generator contains transcribed inventory rows.
-/src/build_demo_datasets.py
-# Local acceptance and offline packaging depend on the private fixtures.
-/tests_verify.py
-
-
-
-
-
-
 /call.json
 /response.json
 /selection.json

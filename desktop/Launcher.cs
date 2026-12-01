@@ -13,7 +13,6 @@ using System.Windows.Forms;
 
 internal static class Launcher
 {
-    private static readonly string InstallDir = AppDomain.CurrentDomain.BaseDirectory;
     private static string Cache = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "FactoryBlendDemo", BuildVersion.Id);
@@ -91,7 +90,7 @@ internal static class Launcher
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        start.EnvironmentVariables["FACTORY_DEMO_OUTPUT_DIR"] = InstallDir;
+        start.EnvironmentVariables["FACTORY_DEMO_OUTPUT_DIR"] = Cache;
         start.EnvironmentVariables["PATH"] = Path.Combine(Cache, "python") + ";" +
             Path.Combine(Cache, "python", "DLLs") + ";" + Environment.GetFolderPath(Environment.SpecialFolder.System);
         return Process.Start(start);

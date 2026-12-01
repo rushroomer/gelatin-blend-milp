@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="application-version" content="{{VERSION}}" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>明胶配方试算</title>
+    <style>
+      /* STYLES */
+    </style>
+  </head>
+  <body>
+    <header class="mast">
+      <div class="mast-inner">
+        <span class="brand"
+          ><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>明胶配方试算</span
+        ><span class="edition">本地演示 · 投料步长 100 kg</span>
+      </div>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>按订单配料</h1>
+        <p>修改订单或库存，下方配方随即更新。</p>
+      </div>
+      <div class="layout">
+        <section class="panel order" aria-labelledby="order-title">
+          <h2 id="order-title">订单要求</h2>
+          <div class="field">
+            <label for="stock">半成品库存</label
+            ><select id="stock">
+              <option value="A">库存 A · 4,100 kg</option>
+              <option value="B">库存 B · 1,200 kg</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="kg">订单重量 <small>kg</small></label
+            ><input id="kg" type="number" min="100" step="100" inputmode="numeric" />
+          </div>
+          <div class="ranges"><span></span><span>下限</span><span>目标</span><span>上限</span></div>
+          <div id="metrics"></div>
+          <details id="more">
+            <summary>投料条件</summary>
+            <div class="inner">
+              <label for="minKg">每批最低投料 <small>kg</small></label
+              ><input type="number" min="0" step="100" id="minKg" /><label for="family"
+                >原料来源</label
+              ><select id="family">
+                <option>不限</option>
+                <option>牛皮</option>
+                <option>猪皮</option></select
+              ><label for="style">方案排序</label
+              ><select id="style">
+                <option value="precision">先贴近目标，再比较成本和批数</option>
+                <option value="cost">成本优先</option>
+                <option value="lean">批数优先</option>
+              </select>
+            </div>
+          </details>
+        </section>
+        <div class="output">
+          <section class="panel recipe" aria-labelledby="recipe-title">
+            <div class="section-head">
+              <div>
+                <h2 id="recipe-title">推荐配方单</h2>
+                <p id="status" role="status"></p>
+              </div>
+              <button class="primary" id="download">下载配方单</button>
+            </div>
+            <div id="empty" class="empty" hidden></div>
+            <div id="result" hidden>
+              <div class="scores" id="scores"></div>
+              <div class="tablewrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">半成品批号</th>
+                      <th scope="col">投料量</th>
+                      <th scope="col">占比</th>
+                    </tr>
+                  </thead>
+                  <tbody id="items"></tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">合计</th>
+                      <td id="total"></td>
+                      <td>100%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <div class="alternatives" id="alternatives">
+                <label for="choice">查看其他可行配方</label
+                ><select id="choice"></select>
+              </div>
+            </div>
+          </section>
+          <section class="panel graph-panel" id="graph-panel" hidden>
+            <h2>入选批次与目标</h2>
+            <div id="graph"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <script>
+      /* DATA */
+    </script>
+    <script>
+      /* SOLVER */
+    </script>
+    <script>
+      /* APP */
+    </script>
+  </body>
+</html>
