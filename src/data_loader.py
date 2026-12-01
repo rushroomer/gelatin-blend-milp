@@ -201,6 +201,9 @@ class BatchItem:
     unit_cost_per_kg: Optional[float] = None
     unresolved_safety_readings: Dict[str, str] = field(default_factory=dict)
 
+    expiry_date: str = ""
+    rotation_date_missing: bool = False
+
     @property
     def effective_so2(self) -> float:
         return self.so2 if self.so2 is not None else self.so2_calc
@@ -273,6 +276,8 @@ class BlendRequest:
     disabled_quality: List[str] = field(default_factory=list)
     preferred_strategies: List[str] = field(default_factory=list)
 
+    product_brief: Dict[str, Any] = field(default_factory=dict)
+    style_profile: Dict[str, Any] = field(default_factory=dict)
     precision_targets: List[str] = field(default_factory=list)
     use_history_preference: bool = False
 
@@ -311,6 +316,10 @@ class BlendRequest:
                     d.pop(name)
         else:
             d.pop("recipe_only")
+        if not d["product_brief"]:
+            d.pop("product_brief")
+        if not d["style_profile"]:
+            d.pop("style_profile")
         if not d["disabled_quality"]:
             d.pop("disabled_quality")
         if not d["preferred_strategies"]:
@@ -325,6 +334,10 @@ ALLOWED_REQUEST_FIELDS = set(BlendRequest.__dataclass_fields__.keys()) - INTERNA
 def compute_inventory_snapshot_hash(pool: List[BatchItem]) -> str:
     payload = [asdict(batch) for batch in pool]
     for record in payload:
+        if not record["rotation_date_missing"]:
+            record.pop("rotation_date_missing")
+        if not record["expiry_date"]:
+            record.pop("expiry_date")
         if record["unit_cost_per_kg"] is None:
             record.pop("unit_cost_per_kg")
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -522,9 +535,9 @@ def _to_float(val: Any) -> Optional[float]:
         return None
 
 
-def _to_date_str(val: Any) -> str:
+def _to_date_str(val: Any, fallback: str = "2026-11-06") -> str:
     if val is None or pd.isna(val):
-        return "2026-11-06"
+        return fallback
     if isinstance(val, (dt.datetime, dt.date, pd.Timestamp)):
         return pd.Timestamp(val).strftime("%Y-%m-%d")
     s = str(val).strip()
@@ -534,7 +547,7 @@ def _to_date_str(val: Any) -> str:
     ts = pd.to_datetime(s, errors="coerce")
     if pd.notna(ts):
         return ts.strftime("%Y-%m-%d")
-    return "2026-11-06"
+    return fallback
 
 
 # ============================================================================
@@ -573,6 +586,7 @@ def parse_inventory_dataframe(
     c_source = find_col(["皮种", "原料类型"], 2)
     c_bags = find_col(["分别数量", "子袋明细"], 3)
     c_date = find_col(["检验日期", "入库日期"], 4)
+    c_expiry = find_col(["到期日", "有效期至"])
     c_orig_w = find_col(["重量kg", "原始重量", "总重"], 5)
     c_color = find_col(["色泽"], 7)
     c_bloom = find_col(["冻力", "Bloom"], 8)
@@ -652,6 +666,12 @@ def parse_inventory_dataframe(
             if raw and _to_float(raw) is None and raw not in ("-", "—", "无", "未检出", "待检", "△", "Δ", "未检", "待确认"):
                 unresolved[key] = raw
 
+        expiry = ""
+        if _raw_txt(c_expiry):
+            try:
+                expiry = pd.Timestamp(_raw_txt(c_expiry)).date().isoformat()
+            except (ValueError, TypeError, OverflowError):
+                raise ValueError(f"库存第 {int(df_i)+row_offset} 行的到期日期无效。") from None
         price = None
         if _raw_txt(c_price):
             try:
@@ -661,7 +681,8 @@ def parse_inventory_dataframe(
             except ValueError:
                 raise ValueError(f"库存第 {int(df_i)+row_offset} 行的单价须填写非负元/kg，未知可留空。") from None
         raw_records.append({
-            "unit_cost_per_kg": price,
+            "unit_cost_per_kg": price, "expiry_date": expiry,
+            "rotation_date_missing": not _to_date_str(row.iloc[c_date] if c_date is not None else None, ""),
             "source_row": int(df_i) + row_offset,
             "storage_unit_id": _raw_txt(c_unit_id),
             "batch_id": str(bid).strip(),
@@ -795,7 +816,7 @@ def parse_inventory_dataframe(
             bag_mismatch=r["bag_mismatch"],
             bag_mismatch_note=r["bag_mismatch_note"],
             is_reconstructed_demo=r["is_reconstructed_demo"],
-            unit_cost_per_kg=r["unit_cost_per_kg"],
+            unit_cost_per_kg=r["unit_cost_per_kg"], expiry_date=r["expiry_date"], rotation_date_missing=r["rotation_date_missing"],
             so2_source_header=r["so2_source_header"], so2_source_value=r["so2_source_value"],
             unresolved_safety_readings=r["unresolved_safety_readings"],
             missing_safety_fields=missing_safety,
@@ -830,7 +851,9 @@ VALID_STRATEGIES = tuple(STRATEGY_LABELS)
 
 
 def strategy_validation_errors(req: BlendRequest) -> List[str]:
-    errors = []
+    from .style_profile import validate_style
+    from .product_requirements import brief_errors
+    errors = validate_style(req) + brief_errors(req.product_brief)
     if not isinstance(req.disabled_quality, list) or any(q not in OPTIONAL_QUALITY for q in req.disabled_quality):
         errors.append("停用列表包含未知质量指标。")
     elif any(f"min_{q}_error" in (req.preferred_strategies or [req.preferred_strategy]) for q in req.disabled_quality):
@@ -852,7 +875,7 @@ def strategy_validation_errors(req: BlendRequest) -> List[str]:
     return errors
 
 
-def apply_spec_defaults(partial_params: Dict[str, Any], strict_whitelist: bool = True) -> BlendRequest:
+def apply_spec_defaults(partial_params: Dict[str, Any], strict_whitelist: bool = True, *, omitted_quality_bounds=None) -> BlendRequest:
     """
     带严格字段白名单的参数合成器：
     - 若传入未识别或拼写错误的字段名（如 `max_spilt_bags`），立即记入 `parse_errors` 并提示近似字段，绝不静默忽略回退默认值！
@@ -887,7 +910,7 @@ def apply_spec_defaults(partial_params: Dict[str, Any], strict_whitelist: bool =
             if hasattr(req, k):
                 setattr(req, k, list(v) if isinstance(v, list) else v)
                 sources_map[k] = f"SPEC_DEFAULT:{spec}"
-    else:
+    elif not (spec == "客户自定" and partial_params.get("recipe_only") is True):
         missing_core = [
             f for f in CORE_UNKNOWN_SPEC_REQUIRED
             if partial_params.get(f) is None or (isinstance(partial_params.get(f), str) and not str(partial_params.get(f)).strip())
@@ -937,6 +960,12 @@ def apply_spec_defaults(partial_params: Dict[str, Any], strict_whitelist: bool =
                 setattr(req, field_name, fv)
                 if not math.isfinite(fv):
                     parse_errors.append(f"数值参数 `{field_name}` 包含非有限数值 ({user_val})。")
+            elif isinstance(cur_default, dict):
+                import json
+                parsed = json.loads(user_val) if isinstance(user_val, str) else user_val
+                if not isinstance(parsed, dict):
+                    raise ValueError("需要对象")
+                setattr(req, field_name, parsed)
             elif isinstance(cur_default, list):
                 if isinstance(user_val, list):
                     setattr(req, field_name, [str(x).strip() for x in user_val if str(x).strip()])
@@ -949,6 +978,9 @@ def apply_spec_defaults(partial_params: Dict[str, Any], strict_whitelist: bool =
         except (ValueError, TypeError) as exc:
             parse_errors.append(f"参数 `{field_name}` 格式无法解析 ({user_val!r}): {exc}")
 
+    if req.style_profile and (req.style_profile.get("objectives") or req.style_profile.get("preferred_storage_units")) and "preferred_strategy" not in partial_params:
+        req.preferred_strategy = "customer_priority"
+    req.omitted_quality_bounds = list(omitted_quality_bounds or [])
     parse_errors.extend(strategy_validation_errors(req))
 
     req.auto_completed_fields = auto_filled
@@ -980,7 +1012,11 @@ def load_inventory_pool(file: BinaryIO, *, checks: Optional[List[str]] = None) -
         sheet = workbook.sheet_names[0]
         table = pd.read_excel(workbook, sheet_name=0, dtype=object)
     completed.append(f"已读取第一张工作表「{sheet}」")
-    columns = {re.sub(r"\s+", "", str(column)).casefold(): column for column in table.columns}
+    return load_inventory_table(table, completed)
+
+
+def inventory_columns(headers):
+    columns = {re.sub(r"\s+", "", str(column)).casefold(): column for column in headers}
     required = {
         "结余数量": ("结余数量", "可用库存"),
         "批号": ("批号",),
@@ -997,6 +1033,11 @@ def load_inventory_pool(file: BinaryIO, *, checks: Optional[List[str]] = None) -
     if missing:
         raise ValueError("第一张工作表缺少库存必要列：" + "、".join(missing))
 
+    return matched
+
+
+def load_inventory_table(table, completed):
+    matched = inventory_columns(table.columns)
     completed.append("六项必需列齐全：批号、皮种、结余数量、分别数量、冻力、勃氏粘度")
     core = list(matched.values())
     names = ("结余数量", "批号", "皮种", "分别数量", "冻力Bloom g", "勃氏粘度 mPa.s")

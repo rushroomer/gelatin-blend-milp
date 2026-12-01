@@ -29,6 +29,15 @@ def sync_delivery(root):
     materials = root / "演示交付"
     if not materials.is_dir():
         return
+    import sys
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from src.print_forms import alignment_page
+    forms = materials / "产品需求核对"
+    forms.mkdir(exist_ok=True)
+    for use in ("胶囊", "糖果"):
+        (forms / f"{use}产品需求核对单.html").write_bytes(alignment_page(
+            {"spec":"客户自定", "product_brief":{"use":use}}, []))
     publish_file(
         root / "AGENT_INTERFACE.md", materials / "接口示例" / "前后驱调用约定.md"
     )

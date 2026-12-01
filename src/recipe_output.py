@@ -51,7 +51,7 @@ def project_report(result):
     """Use the same compact solution for the solve response and downstream selection."""
     request = result["effective_request"]
     modes = request.get("preferred_strategies") or [request.get("preferred_strategy")]
-    if "historical_recipe" in modes or ("customer_priority" in modes and request.get("use_history_preference")):
+    if "historical_recipe" in modes or ("customer_priority" in modes and request.get("use_history_preference") and not request.get("style_profile",{}).get("objectives")):
         from .history_habits import history_profile
         reference = history_profile(request.get("spec"), request.get("target_weight_kg"))
         if reference is not None:
@@ -60,6 +60,7 @@ def project_report(result):
     properties = {"viscosity" if key == "visc" else key for key in properties}
     item_keys = {"batch_id", "storage_unit_id", "source_row", "source", "used_kg", "weight_ratio_pct",
                  "whole_bags_picked", "split_taken_kg", "split_bag_orig_kg", "split_leftover_kg"}
+    item_keys.update(("stock_kg", "remaining_stock_kg", "remaining_bags_after", "test_date", "age_days"))
     item_keys.update(MEASUREMENT[key] for key in properties)
     base_keys = {"solution_id", "strategy_code", "strategy_name", "matched_strategies", "is_feasible_strict",
                  "can_issue_order", "solve_status", "total_kg", "batch_count", "lot_weights_kg", "violations",
@@ -73,13 +74,18 @@ def project_report(result):
             if delta is not None:
                 check["target_deviation"] = delta
         result["solutions"][index] = {k: v for k, v in sol.items() if k in base_keys}
+    preferences = request.get("style_profile", {}).get("objectives", [])
     if "customer_priority" in modes and result.get("solutions"):
         scored = result["solutions"][0]["ranking_objectives"]
-        result["cost_comparison"] = "INCLUDED" if "material_cost" in scored else "SKIPPED_INCOMPLETE_PRICES"
+        result["cost_comparison"] = ("INCLUDED" if "material_cost" in scored else
+                                     "NOT_REQUESTED" if preferences else "SKIPPED_INCOMPLETE_PRICES")
     result["effective_field_sources"] = {k: v for k, v in result["effective_field_sources"].items() if k in request}
     result["filtered_reasons"] = {k: v for k, v in result["filtered_reasons"].items() if v}
     if result.get("is_strictly_feasible"):
         result["next_action_guide"] = "选择配方方案"
         result["responsible_role"] = "配方员"
-        result["ranking_policy"] = ("客户参数要求 → 客户精度要求 → 原料总成本 → 最少批次"
-                                    if modes == ["customer_priority"] else "按本单所选策略排序，同一配方合并展示。")
+        if modes == ["customer_priority"]:
+            stages = result["solutions"][0]["priority_stages"]
+            result["ranking_policy"] = " → ".join(["客户参数要求", *(s["label"] for s in stages)])
+        else:
+            result["ranking_policy"] = "按本单所选策略排序，同一配方合并展示。"

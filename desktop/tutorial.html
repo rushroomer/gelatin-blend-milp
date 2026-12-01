@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>明胶配方 · 操作指南</title>
+<style>
+:root{color-scheme:light;--ink:#172e28;--muted:#53675f;--line:#cbd6ce;--green:#205e4d;--paper:#f5f7f1}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 "Source Sans 3","Microsoft YaHei",system-ui,sans-serif}
+a{color:var(--green)}button,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #a75e14;outline-offset:3px}
+main{max-width:1510px;margin:auto;padding:34px clamp(18px,4vw,72px) 50px}header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;border-top:3px solid var(--ink);padding:24px 0 20px;border-bottom:1px solid var(--line);margin-bottom:24px}
+h1{font-size:clamp(29px,3vw,43px);line-height:1.18;letter-spacing:-.04em;margin:0 0 9px}p{margin:0}header p,.muted{color:var(--muted)}header>a{white-space:nowrap;font-weight:600;text-underline-offset:4px}
+.workspace{display:grid;grid-template-columns:minmax(226px,24%) minmax(0,1fr);gap:clamp(18px,2.5vw,38px);align-items:start}.workspace>*{min-width:0}.side h2,.tools h2{font-size:17px;margin:0 0 12px}nav{border-top:1px solid var(--line)}.chapter{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:13px 10px;display:grid;grid-template-columns:24px 1fr auto;gap:8px;text-align:left;align-items:baseline}.chapter:hover{background:#e8eee6}.chapter[aria-current=true]{background:var(--green);color:white;border-radius:3px}.index,.duration,.time{font-variant-numeric:tabular-nums}.index,.duration{font-size:12px;opacity:.8}.chapter span:nth-child(2){font-weight:600}
+.player{background:#fff;border:1px solid var(--line);border-radius:7px;overflow:hidden}.chapterhead{padding:16px 20px 13px}.chapterhead h2{font-size:clamp(18px,2vw,25px);margin:0 0 3px}.chapterhead p{font-size:14px;color:var(--muted)}
+.screen{position:relative;background:#182821;line-height:0}.screen video{display:block;width:100%;aspect-ratio:1360/840}.cover{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border:1px solid #fff9;border-radius:32px;background:#153b32ee;color:white;font-weight:600;padding:12px 22px;line-height:1.4;box-shadow:0 4px 16px #0003}.cover[hidden]{display:none}
+.cue{display:flex;align-items:baseline;gap:11px;border-bottom:1px solid var(--line);padding:13px 18px;min-height:51px;background:#eff5ee}.time{font-size:13px;color:var(--green);white-space:nowrap}.cue p{font-size:14px}.controls{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:10px 16px}.controls button,.controls select,.file{border:1px solid var(--line);border-radius:4px;background:#fff;padding:5px 10px;font-size:13px}.controls button:disabled{opacity:.4;cursor:default}.controls label{margin-left:auto;font-size:13px}
+details{border-bottom:1px solid var(--line);padding:12px 0}summary{cursor:pointer;font-weight:600}.steps{display:grid;gap:5px;margin-top:9px}.steps button{text-align:left;border:none;background:transparent;color:var(--ink);padding:4px}.steps button:hover{text-decoration:underline}.steps .time{margin-right:10px}.tools{margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:32px}.filelist{display:flex;gap:6px;flex-wrap:wrap}.file{color:var(--green)}.tools p{font-size:14px;color:var(--muted);margin:0 0 10px}.note{padding-top:14px;margin-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+@media(min-width:1600px){main{max-width:1550px}}@media(max-width:850px){main{padding-top:14px}header{align-items:flex-start;flex-direction:column;gap:8px}.workspace{grid-template-columns:minmax(0,1fr)}.side nav{display:flex;overflow-x:auto}.chapter{width:auto;flex:0 0 190px;border:1px solid var(--line);align-items:center}.tools{grid-template-columns:1fr;gap:18px}.cue{min-height:65px}}
+</style>
+<main>
+<header><div><h1>明胶配方操作指南</h1><p id="summary">正在载入本地录屏…</p></div><a href="https://github.com/rushroomer/gelatin-blend-milp/releases/latest/download/gelatin-blend-milp-windows-demo.zip">下载 Windows 演示包 ↗</a></header>
+<section class="workspace"><aside class="side"><h2>操作目录</h2><nav id="chapters" aria-label="教程章节"></nav></aside>
+<div><article class="player"><div class="chapterhead"><h2 id="title"></h2><p id="desc"></p></div>
+<div class="screen"><video id="movie" controls playsinline preload="metadata" aria-label="实际界面操作录屏"></video><button id="cover" class="cover">▶ 播放本章</button></div>
+<div class="cue"><span class="time" id="clock">0:00</span><p id="caption"></p></div>
+<div class="controls"><button id="prev">上一章</button><button id="next">下一章</button><label for="speed">播放速度</label><select id="speed"><option value=".75">0.75×</option><option selected value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div></article>
+<details><summary>跳到本章的某个操作</summary><div class="steps" id="steps"></div></details></div></section>
+<section class="tools"><div><h2>跟着试算</h2><p>先载入库存 A 和教学需求单。换成库存 B，可看到同一订单的预检结果如何变化。</p><div class="filelist" id="inputs"></div></div>
+<div><h2>核对演示产物</h2><p>这些文件来自录屏中的实际操作。余库对应当时选中的方案。</p><div class="filelist" id="outputs"></div></div></section>
+<p class="note">教学库存与糖果参数用于演示。胶囊历史参考来自按规格名识别并核对过的 12 张配方。加权冻力与粘度均为预测值，成品验收由产品方与质检确认。</p>
+</main>
+<noscript>请在浏览器中允许 JavaScript 以加载嵌入本文件的录屏。</noscript>
+<script id="lesson" type="application/json"><!--LESSON-DATA--></script>
+<script>
+'use strict';
+const {chapters,files}=JSON.parse(document.getElementById('lesson').textContent);
+const $=s=>document.getElementById(s),movie=$('movie');let active=0,videoUrl;
+const stamp=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function blobUrl(encoded,type){const raw=atob(encoded),parts=[];for(let n=0;n<raw.length;n+=65536){const end=Math.min(raw.length,n+65536),a=new Uint8Array(end-n);for(let j=n;j<end;j++)a[j-n]=raw.charCodeAt(j);parts.push(a);}return URL.createObjectURL(new Blob(parts,{type}));}
+function element(tag,cls,value){const el=document.createElement(tag);el.className=cls;el.textContent=value;return el;}
+function play(){movie.play().catch(()=>{$('cover').hidden=false;});}
+function show(i,start){if(i<0||i>=chapters.length)return;active=i;const c=chapters[i];movie.pause();if(videoUrl)URL.revokeObjectURL(videoUrl);
+videoUrl=blobUrl(c.video,'video/mp4');movie.src=videoUrl;movie.poster=c.poster;movie.load();movie.playbackRate=+$('speed').value;
+$('cover').hidden=false;$('title').textContent=c.title;$('desc').textContent=c.description;$('prev').disabled=i===0;$('next').disabled=i===chapters.length-1;
+Array.from($('chapters').children).forEach((b,n)=>b.setAttribute('aria-current',String(n===i)));$('steps').replaceChildren();
+c.cues.forEach(s=>{const b=element('button','','');b.append(element('span','time',stamp(s.time)),document.createTextNode(s.text));b.onclick=()=>{movie.currentTime=s.time;play()};$('steps').append(b);});
+$('caption').textContent=c.cues[0].text;$('clock').textContent='0:00';if(start)play();}
+chapters.forEach((c,i)=>{const b=element('button','chapter','');b.append(element('span','index',c.id),element('span','',c.title),element('span','duration',stamp(c.duration)));b.onclick=()=>show(i,true);$('chapters').append(b);});
+for(const [name,b64] of Object.entries(files)){const b=element('button','file',name);b.onclick=()=>{const u=blobUrl(b64,'application/octet-stream');const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);};($(name.startsWith('教程库存')||name.endsWith('.json')?'inputs':'outputs')).append(b);}
+$('summary').textContent=chapters.length+' 段真实界面录屏 · 总时长 '+stamp(chapters.reduce((s,c)=>s+c.duration,0))+' · 可离线播放';
+$('prev').onclick=()=>show(active-1,true);$('next').onclick=()=>show(active+1,true);$('speed').onchange=()=>movie.playbackRate=+$('speed').value;
+$('cover').onclick=play;movie.onplay=()=>{$('cover').hidden=true;};movie.onended=()=>{$('cover').hidden=false;};
+movie.ontimeupdate=()=>{const list=chapters[active].cues;const c=list.filter(x=>x.time<=movie.currentTime+.01).pop()||list[0];$('clock').textContent=stamp(movie.currentTime);$('caption').textContent=c.text;};
+show(0,false);
+</script>
+</html>

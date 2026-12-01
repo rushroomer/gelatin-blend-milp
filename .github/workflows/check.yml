@@ -13,4 +13,5 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python tests_agent_handoff.py
       - run: python tests_capacity.py
+      - run: python tests_product_workbench.py
       - run: python tests_blend_pressure.py --count 80 --seed 20261127

@@ -21,6 +21,7 @@ BASE_PYTHON = Path(sys.base_prefix)
 SAVED = PROJECT / "配方智能体demo"
 ARCHIVED_REPLAY = PROJECT / "演示交付" / "求解过程交互回放.html"
 TRIAL_DIR = PROJECT / "演示交付" / "历史订单试算"
+TUTORIAL = PROJECT / "演示交付" / "明胶配方新手教程.html"
 FREE_SEARCH_REPORT = TRIAL_DIR / "五张订单_MILP自由配料对照.xlsx"
 TRIAL_FILES = [TRIAL_DIR / ("历史订单2204116_" + name) for name in
                ("候选库存.xlsx","工具调用.json","试算摘要.json","七批替换配方.csv")]
@@ -51,13 +52,16 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     # Explicit release inputs keep local outputs, customer documents and caches out.
     files = [PROJECT / name for name in (
         "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py", "historical_free_search.py",
-        "blend_tool.py", "history_windows.py", "learn_history.py", "src/history_profiles.json", "README.md", "requirements.txt",
+        "blend_tool.py", "history_windows.py", "learn_history.py", "historical_response_study.py", "src/product_history.json", "src/history_profiles.json", "README.md", "requirements.txt",
         "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
     for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
                             ("demo_data", "*.xlsx"), ("solver_wheels", "*.whl")):
         files.extend(sorted((PROJECT / folder).glob(pattern)))
+    files.extend([DESKTOP / "record_tutorial.cjs", DESKTOP / "tutorial.html"])
+    if TUTORIAL.is_file():
+        files.append(TUTORIAL)
     if ARCHIVED_REPLAY.is_file():
         files.append(ARCHIVED_REPLAY)
     if all(p.is_file() for p in TRIAL_FILES):
@@ -90,6 +94,8 @@ def main() -> None:
             add_tree(bundle, BASE_PYTHON / "DLLs", "python/DLLs", {"__pycache__"})
             add_tree(bundle, Path(sys.prefix, "Lib", "site-packages"), "python/Lib/site-packages", PACKAGES_SKIP)
             bundle.write(PROJECT / "app.py", "app.py")
+            if TUTORIAL.is_file():
+                bundle.write(TUTORIAL, TUTORIAL.relative_to(PROJECT))
             if ARCHIVED_REPLAY.is_file():
                 bundle.write(ARCHIVED_REPLAY, ARCHIVED_REPLAY.relative_to(PROJECT))
             if all(p.is_file() for p in TRIAL_FILES):
@@ -97,6 +103,8 @@ def main() -> None:
                     bundle.write(path, path.relative_to(PROJECT))
             if FREE_SEARCH_REPORT.is_file():
                 bundle.write(FREE_SEARCH_REPORT, FREE_SEARCH_REPORT.relative_to(PROJECT))
+            bundle.write(PROJECT / "演示用半成品库存表.xlsx", "演示用半成品库存表.xlsx")
+            bundle.write(PROJECT / "src" / "product_history.json", "src/product_history.json")
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")
             bundle.write(PROJECT / "src" / "solver_replay.html", "src/solver_replay.html")
             bundle.write(PROJECT / "src" / "production_form.xlsx", "src/production_form.xlsx")

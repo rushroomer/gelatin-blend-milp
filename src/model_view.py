@@ -4,6 +4,7 @@ from collections import defaultdict
 import streamlit as st
 
 from .data_loader import SOURCE_CALIBRATION, STATUTORY_SAFETY_CEILINGS, STRATEGY_LABELS
+from .style_profile import style_bound
 from .milp_engine import (
     BASE_MASS_COST, BLOOM_ERROR_SCALE, DEFAULT_SOLVE_BUDGET_SECONDS, QUALITY_BOUNDS,
     RANKING_POLICY, STRATEGY_PROFILES, TAIL_BLOOM_SHARE, TAIL_STOCK_SCALE_KG, VISC_ERROR_SCALE,
@@ -53,7 +54,7 @@ def quality_rows(req):
         fields = [f for f in bounds[key] if f not in req.omitted_quality_bounds]
         active = key not in req.disabled_quality
         permanent = key in ("so2", "chromium")
-        limits = [getattr(req, k) for k in fields]
+        limits = [style_bound(req, k) for k in fields]
         if permanent:
             limits[0] = min(limits[0], STATUTORY_SAFETY_CEILINGS[fields[0]])
         if not fields:

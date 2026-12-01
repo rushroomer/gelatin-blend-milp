@@ -151,7 +151,7 @@ class Handoff(unittest.TestCase):
         self.assertNotIn("history_reference", cap)
 
     def test_wire_validation(self):
-        self.assertEqual({t["name"] for t in tool_definitions()}, {"blend_select_v1", "blend_solve_v1", "blend_capacity_v1"})
+        self.assertEqual({t["name"] for t in tool_definitions()}, {"blend_precheck_v1", "blend_select_v1", "blend_solve_v1", "blend_capacity_v1"})
         for bad in [
             {"unexpected": 1},
             {"target_weight_kg": True},

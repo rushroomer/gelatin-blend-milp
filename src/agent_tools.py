@@ -3,6 +3,8 @@
 import math
 from dataclasses import fields
 
+from .product_requirements import BRIEF_SCHEMA
+from .style_profile import PROFILE_SCHEMA
 from .history_habits import history_profile
 from .capacity import FIXED_ORDER_FIELDS, capacity_report
 from .data_loader import (
@@ -12,13 +14,14 @@ from .data_loader import (
     compute_inventory_snapshot_hash,
 )
 from .milp_engine import (
-    DEFAULT_SOLVE_BUDGET_SECONDS,
+    DEFAULT_SOLVE_BUDGET_SECONDS, MAX_SOLVE_BUDGET_SECONDS,
     OptimizationReport,
     _effective_bv,
     run_optimization_pipeline,
 )
 
 SOLVE = "blend_solve_v1"
+PRECHECK = "blend_precheck_v1"
 SELECT = "blend_select_v1"
 CAPACITY = "blend_capacity_v1"
 
@@ -128,10 +131,9 @@ def build_order_request(params, pool):
         raise ToolCallError("INVALID_CALL", "精度目标需提供对应的目标值。")
     if any(q in requested for q in params.get("disabled_quality", [])):
         raise ToolCallError("INVALID_CALL", "同一指标不能同时填写要求并停用。")
-    req = apply_spec_defaults({**neutral, **params})
+    req = apply_spec_defaults({**neutral, **params}, omitted_quality_bounds=omitted)
     if "min_use_kg" not in params:
         req.effective_field_sources["min_use_kg"] = "SYSTEM_DEFAULT"
-    req.omitted_quality_bounds = omitted
     return req
 
 
@@ -166,6 +168,8 @@ def capacity_call(pool, call):
             "产量条件应填写质量与选材约束，单配方重量请用 min_run_kg / max_run_kg",
         )
     _validate_fields(conditions)
+    if any(conditions.get("style_profile", {}).get(k) for k in ("objectives","preferred_storage_units")):
+        raise ToolCallError("INVALID_CALL", "产量模式使用最大公斤数作为目标，请只传余量或来源隔离条件。")
     runs, minimum, maximum = (
         args.get("max_runs"),
         args.get("min_run_kg", 1),
@@ -217,9 +221,9 @@ def solve_call(pool, call):
         raise ToolCallError("INVALID_CALL", "max_solutions 必须为 1–10 的整数")
     if (
         type(budget) not in (int, float)
-        or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
+        or not 0 <= budget <= MAX_SOLVE_BUDGET_SECONDS
     ):
-        raise ToolCallError("INVALID_CALL", "solve_budget_seconds 必须在 0–20 秒内")
+        raise ToolCallError("INVALID_CALL", "solve_budget_seconds 必须在 0–120 秒内")
     return run_optimization_pipeline(
         pool,
         build_order_request(order, pool),
@@ -231,6 +235,14 @@ def solve_call(pool, call):
 def execute_tool(call, pool, *, report=None):
     """Caller supplies trusted inventory and a previously stored report, never agent-supplied results."""
     try:
+        if isinstance(call, dict) and call.get("name") == PRECHECK:
+            from .order_precheck import precheck_order
+            args = _arguments(call, PRECHECK, {"inventory_snapshot_hash", "order"})
+            _match_snapshot(pool, args)
+            if not isinstance(args["order"], dict) or "target_weight_kg" not in args["order"]:
+                raise ToolCallError("INVALID_CALL", "预检需要明确的订单重量。")
+            _validate_fields(args["order"])
+            return precheck_order(pool, build_order_request(args["order"], pool))
         if isinstance(call, dict) and call.get("name") == SOLVE:
             return solve_call(pool, call).to_agent_dict()
         if isinstance(call, dict) and call.get("name") == CAPACITY:
@@ -289,7 +301,11 @@ def _order_properties():
     for f in fields(defaults):
         if f.name not in ALLOWED_REQUEST_FIELDS:
             continue
-        if f.name == "max_weight_spread_kg":
+        if f.name == "product_brief":
+            properties[f.name] = BRIEF_SCHEMA
+        elif f.name == "style_profile":
+            properties[f.name] = PROFILE_SCHEMA
+        elif f.name == "max_weight_spread_kg":
             properties[f.name] = {"type": ["integer", "null"], "minimum": 0}
         else:
             kind = mapping[type(getattr(defaults, f.name))]
@@ -305,6 +321,7 @@ JSON_TYPES = {
     "number": (float, int),
     "boolean": (bool,),
     "array": (list,),
+    "object": (dict,),
 }
 ORDER_PROPERTIES = _order_properties()
 
@@ -330,6 +347,7 @@ def tool_definitions():
         "additionalProperties": False,
     }
     return [
+        description(PRECHECK, "按订单重量检查可用库存和属性边界", {"inventory_snapshot_hash": ident, "order": order}, ["inventory_snapshot_hash", "order"]),
         description(
             SOLVE,
             "根据绑定库存求解订单",
@@ -337,7 +355,7 @@ def tool_definitions():
                 "inventory_snapshot_hash": ident,
                 "order": order,
                 "max_solutions": {"type": "integer", "minimum": 1, "maximum": 10},
-                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
+                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": MAX_SOLVE_BUDGET_SECONDS},
             },
             ["inventory_snapshot_hash", "order"],
         ),

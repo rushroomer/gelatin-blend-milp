@@ -2,6 +2,14 @@
 
 本项目从库存与订单计算候选配方，返回各批投料及本单所选属性的预测值、允许范围与目标偏差。前驱确认订单和库存，后驱按方案 ID 读取配方。工具通过本地 Python 调用，不执行扣库。
 
+## 按最终产品填写需求
+
+先选「胶囊」或「糖果」，填写产品类型、规格版本及检验条件。胶囊可记录崩解时限，糖果可记录成品质构硬度和单位。两项随生产单交给质检。冻力、粘度、来源、投料量和批数约束进入 MILP。只填写客户明确指定的一侧界限也能求解。
+
+在「保存或载入常用产品需求」下载可打印的产品方核对单和可复用的 JSON。换上传的库存后，程序沿用需求，重新核对可用来源、投料量和质量区间。确认过的产品要求发生修改时会回到草案状态。给新成员可直接发送离线操作教程。[下载操作教程](https://github.com/rushroomer/gelatin-blend-milp/releases/latest/download/gelatin-blend-demo-guide.html)
+
+从现有台账交叉核对的 3,099 张配方中，12 张规格名明确含「胶囊」。对应 180胶囊 4 张、200胶囊 7 张、250胶囊 1 张。页面展示各单按投料加权的历史分布。糖果的客户指标由产品方填写。
+
 ## 接手运行
 
 使用 Python 3.13，在仓库根目录运行以下 PowerShell 命令。测试库存由固定种子生成，不需要现场数据。
@@ -49,6 +57,23 @@ py -3.13 -m venv .venv
 工具调用、失败分支及可复制的示例见 [前后驱接口](AGENT_INTERFACE.md)。本次历史、随机和规模测试的范围及结果见 [可靠性复核](PRESSURE_RESULTS.md)。
 
 Windows 发布时运行 `python desktop/build_exe.py`。构建同时更新桌面 EXE、源码验收包、项目方文件夹及对应 ZIP，并逐文件校验。
+
+## 更新操作教程
+
+启动本地 Streamlit 界面后，在安装了 Node.js、Playwright、Edge 和 FFmpeg 的制作机上运行以下命令。录制程序会创建两份教学库存，在浏览器实际操作求解和导出。使用一个新的输出目录即可从头重录。
+
+```powershell
+node desktop/record_tutorial.cjs http://127.0.0.1:8501 outputs/tutorial ffmpeg
+python desktop/build_tutorial.py outputs/tutorial "演示交付/明胶配方新手教程.html" ffmpeg
+```
+
+生成的单个 HTML 含全部视频、操作字幕和练习文件。随后运行 Windows 构建即可把教程包含在交付包中。
+
+## 历史检测与非线性复核
+
+运行 `python historical_response_study.py audit "半成品库存数据2019~2022.xlsx" --output study.json` 可重建配方核查。若有独立成品检测导出，追加 `--assays finished-qc.csv`。CSV 列为 `year,batch_no,spec,assay_id,evidence_type,bloom,visc`，证据类型填写 `finished_product_assay`。检测单号须唯一，批号、年份、规格须与已核对生产单匹配，同一订单在一个分组中使用一次。
+
+研究程序在 2019–2021 训练集筛选 3–5 个有用量变化的原料来源，拟合原料占比对线性预测残差的二次响应面。2022 留出集独立比较加权预测、线性残差修正和二次修正。输出 RMSE、MAPE、R²、系数区间及配对误差改善区间。仅对通过留出验证且位于训练取值范围内的属性开放事后复核。命令为 `python historical_response_study.py postcheck study.json response.json SOLUTION_ID`。当前台账的加权汇总可用于重建配方，训练还需要可追溯的成品实测记录。
 
 ## 历史订单回放
 

@@ -42,7 +42,10 @@ from .data_loader import (
 )
 
 SCHEMA_VERSION = "1.1.0"
+from .style_profile import add_source_isolation, isolated, rotation_costs, style_bound
+
 DEFAULT_SOLVE_BUDGET_SECONDS = 20.0
+MAX_SOLVE_BUDGET_SECONDS = 120.0
 BLOOM_ERROR_SCALE = 2.0
 VISC_ERROR_SCALE = 0.05
 TAIL_BLOOM_SHARE = 0.65
@@ -660,7 +663,8 @@ def _check_single_batch_l0(b: BatchItem, req: BlendRequest) -> List[Tuple[str, s
         issues.append(("微生物原始记录与合格标志不一致", "需核对原始检测记录"))
     if b.unresolved_safety_readings:
         issues.append(("安全项读数需核对", str(b.unresolved_safety_readings)))
-    if allowed_src and b.source not in allowed_src:
+    family = req.product_brief.get("source_family")
+    if (allowed_src and b.source not in allowed_src) or (family and family not in b.source):
         issues.append(("皮种不在允许范围", f"皮种为 `{b.source}`，不在允许列表 {sorted(allowed_src)} 内"))
 
     if b.peroxide is None:
@@ -779,6 +783,15 @@ def filter_and_precheck(
     if "visc" not in req.disabled_quality and (req.visc_target < req.visc_min or req.visc_target > req.visc_max):
         warnings.append(f"提示：目标中心勃氏粘度 ({req.visc_target}) 超出设定的允许区间 [{req.visc_min}, {req.visc_max}]。")
 
+    if req.style_profile.get("objectives") and not req.allow_tail_full_clear:
+        eligible = [b for b in eligible if lot_stock[b.batch_id] >= req.min_use_kg]
+    if ("inventory_rotation" in req.style_profile.get("objectives", []) and
+            not all(b.expiry_date for b in eligible) and any(b.rotation_date_missing for b in eligible)):
+        blocking_errors.append("库存轮转需要完整的到期日，或每行可追溯的检验/入库日期。")
+        return eligible, reasons, False, "MISSING_ROTATION_DATE", "仓库", "请补齐库存日期。", blocking_errors, warnings
+    if "cost_first" in req.style_profile.get("objectives", []) and not _priced(eligible):
+        blocking_errors.append("成本优先需要所有可用库存的单价（元/kg），请补齐单价或修改偏好。")
+        return eligible, reasons, False, "MISSING_UNIT_COST", "配料员", "补齐库存单价或修改配方偏好。", blocking_errors, warnings
     if blocking_errors:
         return eligible, reasons, False, "LOCKED_BATCH_BLOCKED", "下单/工艺员", "移除或替换违规/不存在的锁定必用批号，或由 QC 补录复检结果。", blocking_errors, warnings
 
@@ -1002,6 +1015,7 @@ def _construct_milp_context(
         mb.add_constr(x_terms, lb=0.0, ub=0.0)
         mb.add_constr({xi: 1.0, yi: -float(b.stock_kg)}, ub=0.0)
 
+    add_source_isolation(mb, cand, y_vars, req.style_profile.get("incompatible_sources", []))
     lot_y_vars, lot_x_vars = [], []
     for bid, indices in by_lot.items():
         if len(indices) == 1:
@@ -1095,10 +1109,10 @@ def _construct_milp_context(
     add_layered_ub("L3", {b_hi: 1.0, b_lo: -1.0}, float(req.bloom_spread_max), "bloom_spread_max", 15.0)
 
     eff_bv = [_effective_bv(b, req.use_calibration) for b in cand]
-    add_layered_lb("L1", {x_vars[i]: eff_bv[i][0] - req.bloom_min for i in range(n)}, 0.0, "bloom_min", TW * 2.0)
-    add_layered_ub("L1", {x_vars[i]: eff_bv[i][0] - req.bloom_max for i in range(n)}, 0.0, "bloom_max", TW * 2.0)
-    add_layered_lb("L1", {x_vars[i]: eff_bv[i][1] - req.visc_min for i in range(n)}, 0.0, "visc_min", TW * 0.05)
-    add_layered_ub("L1", {x_vars[i]: eff_bv[i][1] - req.visc_max for i in range(n)}, 0.0, "visc_max", TW * 0.05)
+    add_layered_lb("L1", {x_vars[i]: eff_bv[i][0] - style_bound(req, "bloom_min") for i in range(n)}, 0.0, "bloom_min", TW * 2.0)
+    add_layered_ub("L1", {x_vars[i]: eff_bv[i][0] - style_bound(req, "bloom_max") for i in range(n)}, 0.0, "bloom_max", TW * 2.0)
+    add_layered_lb("L1", {x_vars[i]: eff_bv[i][1] - style_bound(req, "visc_min") for i in range(n)}, 0.0, "visc_min", TW * 0.05)
+    add_layered_ub("L1", {x_vars[i]: eff_bv[i][1] - style_bound(req, "visc_max") for i in range(n)}, 0.0, "visc_max", TW * 0.05)
 
     dB_p = mb.add_var(0.0, highspy.kHighsInf, vtype="C")
     dB_m = mb.add_var(0.0, highspy.kHighsInf, vtype="C")
@@ -1409,10 +1423,12 @@ def _extract_solution(
     for key, actual in measured.items():
         if key in req.omitted_quality_bounds or key.removesuffix("_min").removesuffix("_max") in req.disabled_quality:
             continue
-        bound = getattr(req, key)
+        bound = style_bound(req, key)
         excess = bound - actual if (key.endswith("_min") or key == "min_batches") else actual - bound
         if excess > 1e-7:
             violations[key] = excess
+    if not isolated({d.source for d in details}, req.style_profile.get("incompatible_sources", [])):
+        violations["incompatible_sources"] = 1
     underweight = max((req.min_use_kg - weight for bid, weight in lot_weights.items() if bid not in tail_lots), default=0)
     if underweight > 0:
         violations["min_use_kg"] = underweight
@@ -1614,11 +1630,26 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
     if _priced(cand):
         stages.append(("material_cost", {x: b.unit_cost_per_kg for x, b in zip(ctx.x_vars, cand)}))
     stages.append(("batch_count", dict.fromkeys(ctx.lot_y_vars, 1.)))
-    if req.use_history_preference and history_profile(req.spec, req.target_weight_kg):
+    requested = req.style_profile.get("objectives", [])
+    rotation_label = "库存轮转"
+    if requested:
+        available = dict(stages)
+        if "inventory_rotation" in requested:
+            basis, days = rotation_costs(cand)
+            rotation_label += f"（{basis}）"
+            available["rotation"] = dict(zip(ctx.x_vars, days))
+        keys = {"cost_first": "material_cost", "inventory_rotation": "rotation", "batch_lean": "batch_count"}
+        stages = [(keys[name], available[keys[name]]) for name in requested]
+    storage = req.style_profile.get("preferred_storage_units")
+    if storage:
+        stages.insert(0, ("storage", {x: float(b.storage_unit_id not in storage) for x, b in zip(ctx.x_vars, cand)}))
+    if not requested and req.use_history_preference and history_profile(req.spec, req.target_weight_kg):
         _apply_business_objective(ctx, cand, req, "historical_recipe")
         stages.append(("history", {i: c for i, c in enumerate(model.col_cost) if c}))
     units = {"precision": "分", "material_cost": "元", "batch_count": "批", "history": "分"}
     labels = {"precision": "目标偏差", "material_cost": "原料总成本", "batch_count": "入选批数", "history": "历史配料习惯"}
+    labels["storage"], units["storage"] = "优先库位以外投料", "kg"
+    labels["rotation"], units["rotation"] = rotation_label, "天·kg"
     records = [{"key": k, "label": labels[k], "status": "NOT_RUN"} for k, _ in stages]
     best = None
     for (key, terms), record in zip(stages, records):
@@ -1684,7 +1715,7 @@ def solve_strict_single(
     t0 = time.monotonic()
     if time_limit <= 0:
         return "TIMEOUT_NO_SOLUTION", None, [], None
-    if not exclude_batch_sets and not exclude_bag_cuts:
+    if not req.style_profile and not exclude_batch_sets and not exclude_bag_cuts:
         proved = _certify_two_lot_solution(cand, req, strategy_code, t0 + min(0.6, time_limit * 0.08), sol_id)
         if proved is not None:
             proved[1].solve_time_ms = (time.monotonic() - t0) * 1000
@@ -1811,8 +1842,8 @@ def build_qa_checks(sol: RecipeSolution, req: BlendRequest, measured: Optional[D
     v_label = "校准预测勃氏粘度" if req.use_calibration else "加权勃氏粘度"
     b_target = req.bloom_target if req.preferred_strategy != "customer_priority" or "bloom" in req.precision_targets else None
     v_target = req.visc_target if req.preferred_strategy != "customer_priority" or "visc" in req.precision_targets else None
-    check_range("bloom", b_label, measured["bloom_min"], req.bloom_min, req.bloom_max, "g", b_target)
-    check_range("viscosity", v_label, measured["visc_min"], req.visc_min, req.visc_max, "mPa·s", v_target)
+    check_range("bloom", b_label, measured["bloom_min"], style_bound(req,"bloom_min"), style_bound(req,"bloom_max"), "g", b_target)
+    check_range("viscosity", v_label, measured["visc_min"], style_bound(req,"visc_min"), style_bound(req,"visc_max"), "mPa·s", v_target)
     check_max("bloom_spread", "半成品冻力极差", measured["bloom_spread_max"], req.bloom_spread_max, "g")
     check_max("visc_drop", "加权粘度下降", measured["visc_drop_max"], req.visc_drop_max, "%")
     check_max("cond", "加权电导率", measured["cond_max"], req.cond_max, "μS/cm")
@@ -1917,6 +1948,17 @@ def _rank_candidates(solutions: List[RecipeSolution], modes: List[str], eligible
             scores["batch_count"] = sol.batch_count
             if req.use_history_preference and history_profile(req.spec, req.target_weight_kg):
                 scores["history"] = history_score(req, sol.batch_count, max(weights) - min(weights))
+        requested = req.style_profile.get("objectives", [])
+        if requested:
+            if "inventory_rotation" in requested:
+                _, days = rotation_costs(eligible)
+                by_unit = {(b.batch_id, b.storage_unit_id, b.source_row): d for b, d in zip(eligible, days)}
+                scores["rotation"] = sum(it.used_kg * by_unit[it.batch_id, it.storage_unit_id, it.source_row] for it in sol.items)
+            keys = {"cost_first": "material_cost", "inventory_rotation": "rotation", "batch_lean": "batch_count"}
+            scores = {keys[name]: scores[keys[name]] for name in requested}
+        storage = req.style_profile.get("preferred_storage_units")
+        if storage:
+            scores = {"storage": sum(it.used_kg for it in sol.items if it.storage_unit_id not in storage), **scores}
         sol.ranking_objectives = {key: round(value, 9) for key, value in scores.items()}
     ranked = sorted(solutions, key=lambda s: (tuple(s.ranking_objectives.values()), not s.can_issue_order, s.bag_signature))
     keep = {s.solution_id for s in ranked if s.matched_strategies}
@@ -1965,8 +2007,8 @@ def run_optimization_pipeline(
     max_solutions: int = 3,
     *, solve_budget_seconds: float = DEFAULT_SOLVE_BUDGET_SECONDS,
 ) -> OptimizationReport:
-    if not math.isfinite(solve_budget_seconds) or not 0 <= solve_budget_seconds <= DEFAULT_SOLVE_BUDGET_SECONDS:
-        raise ValueError("solve_budget_seconds 必须在 0 至 20 秒之间。")
+    if not math.isfinite(solve_budget_seconds) or not 0 <= solve_budget_seconds <= MAX_SOLVE_BUDGET_SECONDS:
+        raise ValueError("solve_budget_seconds 必须在 0 至 120 秒之间。")
     t_start = time.monotonic()
     deadline = t_start + solve_budget_seconds
 

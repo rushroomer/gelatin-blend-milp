@@ -6,6 +6,43 @@
 
 网页提交的定量配方和产量测算均使用 `recipe_only: true`。前驱在 `order` 或 `conditions` 中传相同标志，并只填写用户要求的质量属性或显式指定 `disabled_quality`。配方模式的 `solutions[].qa_checks` 和产量模式的 `recipes[].predicted_quality` 只含本单属性。只给重量时，指标为空。领料行保留库存单元、投料量与本单属性；方案用于配方计算，`can_issue_order` 为 false。简式工具调用默认按配方模式执行。需要复算旧版综合报告时传 `recipe_only: false`；未标记模式但含原综合质检上限的旧调用也按原逻辑处理。原料入池仍执行库存一致性和已确认不合格记录的检查。
 
+## 产品需求与库存预检
+
+产品需求独立保存为 `gelatin.product-requirements.v1` JSON。前驱可以复用 `order` 和已确认的规则，调用时重新绑定当前库存快照。工具入口和页面均支持 Excel 首张工作表或带同名表头的 CSV。直接发给工具的 JSON 使用明确的结构化字段；页面附带的中文解析器可处理来源、必用或排除批号、起配量、批数、优先库位、返回套数和时限。解析卡支持修改、删除；未识别的原话交回用户核对。
+
+```json
+{
+  "name": "blend_precheck_v1",
+  "arguments": {
+    "inventory_snapshot_hash": "用实际快照替换",
+    "order": {
+      "recipe_only": true, "spec": "客户自定", "target_weight_kg": 1200,
+      "bloom_min": 210, "bloom_max": 245, "visc_min": 2.6, "visc_max": 3.3,
+      "min_use_kg": 500,
+      "product_brief": {
+        "use": "糖果", "variant": "凝胶软糖（示例）", "source_family": "牛皮",
+        "confirmed": false, "reference": "教学试算",
+        "finished_check": {"name": "成品质构硬度", "max": 5, "unit": "N", "method": "由产品方确认试样条件"}
+      },
+      "style_profile": {"objectives": ["cost_first", "batch_lean"], "safety_margin": {"bloom": 2}}
+    }
+  }
+}
+```
+
+预检输出 `BLOCKED` 或 `READY_FOR_SOLVER`，以及 `errors`、`usable_lots`、`usable_kg` 和逐指标 `ranges`。区间按实际库存重量从低到高、从高到低分别取满订单总量得到。通过预检后将同一订单送入 `blend_solve_v1`，验证多指标联合约束、批号和实际袋重。定量订单时限可设 0–120 秒，默认 20 秒；产量工具的时限范围为 0–20 秒。页面时限从 1 秒起。
+
+| 配方设置 | 求解与复核 |
+| --- | --- |
+| `objectives` | 顺序可选 `cost_first`、`inventory_rotation`、`batch_lean`，逐层锁定已证明的最优值。成本优先需要完整单价。轮转优先较早到期的投料，缺少完整到期日时采用检验或入库日期。批次数按不同批号计。省略时沿用原客户优先级 |
+| `safety_margin` | 可填 `bloom` 和 `visc` 的原生单位数值，各自向内收紧上下限 |
+| `headroom` | 按指定属性抬高下限。与双边余量叠加时采用两项下限中较严的一个 |
+| `incompatible_sources` | 例如 `[["来源甲","来源乙"]]`，一套配方中这两种来源最多启用一种；每一组须由订单明确指定 |
+| `preferred_storage_units` | 优先消耗指定库位，在可行前提下先最小化其他库位投料量 |
+| `product_brief` | `source_family` 限制明示的动物来源。`finished_check` 的胶囊崩解时间使用 min，糖果质构硬度可用 N 或 gf，随结果交付成品检测。`confirmed=true` 需要确认记录 |
+
+产量模式接受余量、富余量和来源隔离，每一套分别执行。后驱的所选方案提供 `items[].source_row`、`stock_kg`、`used_kg`、`remaining_stock_kg` 与 `remaining_bags_after`，下载的余库基于上传时的同一原表和指定方案生成。库存写入业务系统由后续流程处理。
+
 ## 运行一笔合成订单
 
 先按 README 生成 sample.xlsx。在 PowerShell 中运行以下命令，分别构造前驱请求、保存响应、选择一套配方。库存快照取自实际加载后的记录。

@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 
 from src.agent_tools import execute_tool, tool_definitions
-from src.data_loader import compute_inventory_snapshot_hash, load_inventory_pool
+from src.data_loader import compute_inventory_snapshot_hash
+from src.inventory_balance import read_inventory
 
 
 def main():
@@ -27,8 +28,7 @@ def main():
     if args.command == "definitions":
         print(json.dumps(tool_definitions(), ensure_ascii=False, indent=2))
         return
-    with args.inventory.open("rb") as stream:
-        pool = load_inventory_pool(stream)
+    pool = read_inventory(args.inventory.read_bytes(), args.inventory.name)
     if args.command == "snapshot":
         print(compute_inventory_snapshot_hash(pool))
         return

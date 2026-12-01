@@ -91,7 +91,14 @@ def export_simulated_production_form(req, sol):
         put(f"E{total}", fsum(viscosities) / sol.total_kg)
     put(f"B{19+extra}", _choices(("8目","20目","30目","40目","50目","60目"), explicit("mesh_size"), "目"))
     put(f"B{20+extra}", _choices(("常规外袋","白纸袋","英文袋","常规吨袋","空白吨袋","益心专用袋","仙乐专用袋"), explicit("bag_type"), "袋"))
-    put(f"B{21+extra}", "　".join(filter(None, ("模拟单，仅供演示", explicit("order_note")))))
+    from .product_requirements import finished_check_text
+    brief = req.product_brief
+    product_note = " · ".join(filter(None, (brief.get("use"), brief.get("variant"), brief.get("reference"),
+                                            brief.get("source_family"), brief.get("method"), finished_check_text(brief), brief.get("acceptance"))))
+    note = "　".join(filter(None, ("模拟单，仅供演示", explicit("order_note"), product_note)))
+    put(f"B{21+extra}", note)
+    if product_note:
+        sheet.row_dimensions[21 + extra].height = max(35, 17 * ((len(note) + 39) // 40))
     end = 22 + extra
     sheet.print_area = f"A1:F{end}"
     sheet.sheet_view.showGridLines = False

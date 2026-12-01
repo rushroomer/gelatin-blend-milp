@@ -16,6 +16,8 @@ from .milp_engine import (
 from .search_trace import SearchTrace, lot_mix
 
 # Defaults for a fixed production order (including its free-text tonnage) do not describe capacity.
+from .style_profile import add_source_isolation, isolated, style_bound
+
 FIXED_ORDER_FIELDS = {
     "precision_targets", "use_history_preference",
     "target_weight_kg",
@@ -60,12 +62,12 @@ def _quality(pool, req):
     return {
         bound: (
             min(
-                getattr(req, bound), STATUTORY_SAFETY_CEILINGS.get(bound, float("inf"))
+                style_bound(req, bound), STATUTORY_SAFETY_CEILINGS.get(bound, float("inf"))
             ),
             values,
         )
         for bound, values in measures.items()
-        if bound.rsplit("_", 1)[0] not in req.disabled_quality
+        if bound not in req.omitted_quality_bounds and bound.rsplit("_", 1)[0] not in req.disabled_quality
     }
 
 
@@ -128,6 +130,7 @@ def _build(pool, req, count, minimum, cap, deadline):
             splits.append(partials)
         model.add_constr({**dict.fromkeys(amounts, 1), active: -cap}, ub=0)
         model.add_constr({**dict.fromkeys(amounts, 1), active: -minimum}, lb=0)
+        add_source_isolation(model, pool, unit_flags, req.style_profile.get("incompatible_sources", []))
         flags = []
         if req.max_weight_spread_kg is not None:
             smallest = model.add_var(0, cap)
@@ -250,7 +253,8 @@ def _read_plan(pool, req, runs, quality, vector, minimum, cap):
         blooms = [b.bloom for b, w in zip(pool, amounts) if w]
         spread = max(weights.values()) - min(weights.values())
         valid = (
-            minimum <= total <= cap
+            isolated({b.source for b, w in zip(pool, amounts) if w}, req.style_profile.get("incompatible_sources", []))
+            and minimum <= total <= cap
             and req.min_batches <= len(weights) <= req.max_batches
             and set(req.locked_batches) <= weights.keys()
             and not set(req.excluded_batches) & weights.keys()

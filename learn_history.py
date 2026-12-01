@@ -41,7 +41,7 @@ def print_forms(sheet):
     return forms
 
 
-def verified_recipes(sheet, forms):
+def verified_recipes(sheet, forms, *, with_composition=False):
     rows = list(sheet.iter_rows(max_col=16, values_only=True))
     starts = [i for i, r in enumerate(rows) if i and r[0] is not None and isinstance(r[2], str) and r[4] is None]
     matches = defaultdict(list)
@@ -68,7 +68,15 @@ def verified_recipes(sheet, forms):
         targets = {target for target, lots in forms.get(key, []) if amounts == lots}
         if len(targets) == 1:
             target = targets.pop()
-            matches[key].append((key[1], target, len(amounts), max(amounts.values())-min(amounts.values()), total-target))
+            if with_composition:
+                source_weights = Counter()
+                for row in picked:
+                    source_weights[str(row[6] or "未记载").strip()] += row[4]
+                matches[key].append({"batch_no": key[0], "spec": key[1], "kg": total,
+                                     "linear": {"bloom": bloom, "visc": visc},
+                                     "shares": {s: w/total for s, w in source_weights.items()}})
+            else:
+                matches[key].append((key[1], target, len(amounts), max(amounts.values())-min(amounts.values()), total-target))
     return [records[0] for records in matches.values() if len(records) == 1]
 
 

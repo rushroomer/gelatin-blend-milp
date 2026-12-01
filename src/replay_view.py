@@ -9,10 +9,14 @@ from .data_loader import STRATEGY_LABELS
 def _scope(req):
     enabled = set(req.get("disabled_quality", []))
     parts = []
-    if "bloom" not in enabled:
-        parts.append(f"冻力 {req['bloom_min']:g}–{req['bloom_max']:g} g")
-    if "visc" not in enabled:
-        parts.append(f"粘度 {req['visc_min']:g}–{req['visc_max']:g} mPa·s")
+    for key,label,unit in (("bloom","冻力","g"),("visc","粘度","mPa·s")):
+        if key in enabled: continue
+        lo,hi = req.get(key+"_min"),req.get(key+"_max")
+        if lo is not None and hi is not None: text=f"{lo:g}–{hi:g}"
+        elif lo is not None: text=f"≥{lo:g}"
+        elif hi is not None: text=f"≤{hi:g}"
+        else: text=f"目标 {req.get(key+'_target',0):g}"
+        parts.append(f"{label} {text} {unit}")
     parts.append(f"每套 {req['min_batches']}–{req['max_batches']} 批")
     if req.get("max_weight_spread_kg") is not None:
         parts.append(f"批间投料差 ≤ {req['max_weight_spread_kg']} kg")

@@ -6,6 +6,7 @@ from math import fsum
 import plotly.graph_objects as go
 
 from .milp_engine import _effective_bv
+from .style_profile import style_bound
 
 
 def _focus_range(lower, upper, target, prediction, min_span):
@@ -30,16 +31,19 @@ def batch_comparison_html(req, sol):
         enabled = key not in req.disabled_quality
         if req.recipe_only and not enabled:
             continue
-        lo, target, hi = (getattr(req, f"{key}_{part}") for part in ("min", "target", "max"))
+        lo, target, hi = (style_bound(req, f"{key}_{part}") for part in ("min", "target", "max"))
         anchors = [pair[axis] for pair in values]
         if enabled:
-            anchors.extend((lo, target, hi))
+            anchors.extend(v for s,v in zip(("min","target","max"),(lo,target,hi)) if key+"_"+s not in req.omitted_quality_bounds)
         start, end = min(anchors), max(anchors)
         pad = (end - start) * 0.06 if end > start else (0.01 if axis == 0 else 0.001)
         scales[axis] = (start-pad, end+pad, enabled, lo, target, hi)
         order = f"目标 <b>{target:.10g}</b> · 范围 {lo:.10g}–{hi:.10g}" if enabled else "本单未设置目标"
-        if enabled and key+"_target" in req.omitted_quality_bounds:
-            order = f"范围 {lo:.10g}–{hi:.10g}"
+        if enabled:
+            boundaries = [s for s in ("min","max") if key+"_"+s not in req.omitted_quality_bounds]
+            rule = f"范围 {lo:.10g}–{hi:.10g}" if len(boundaries)==2 else f"≥ {lo:.10g}" if boundaries==["min"] else f"≤ {hi:.10g}" if boundaries else ""
+            aim = "" if key+"_target" in req.omitted_quality_bounds else f"目标 <b>{target:.10g}</b>"
+            order = " · ".join(filter(None,(aim,rule)))
         headers.append(f'<div><strong>{name} <small>({unit})</small></strong><div class="bc-sub">{order}</div></div>')
 
     def reading(n):
@@ -50,9 +54,11 @@ def batch_comparison_html(req, sol):
         def pos(n):
             return 100 * (n-left) / (right-left)
         marks, delta = "", ""
-        if enabled:
-            marks = f'<i class="bc-band" style="left:{pos(lo):.5f}%;width:{pos(hi)-pos(lo):.5f}%"></i>'
         key = ("bloom", "visc")[axis]
+        if enabled and not {key+"_min",key+"_max"}.issubset(req.omitted_quality_bounds):
+            low_pos = 0 if key+"_min" in req.omitted_quality_bounds else pos(lo)
+            high_pos = 100 if key+"_max" in req.omitted_quality_bounds else pos(hi)
+            marks = f'<i class="bc-band" style="left:{low_pos:.5f}%;width:{high_pos-low_pos:.5f}%"></i>'
         if enabled and key+"_target" not in req.omitted_quality_bounds:
             marks += f'<i class="bc-target" style="left:{pos(target):.5f}%"></i>'
             diff = value - target
@@ -162,8 +168,15 @@ def quality_map(pool, req, sol, *, focus=False, selected_only=False):
     area = dict(fillcolor="rgba(66, 162, 133, 0.10)", line=edge, layer="below",
                 name="订单允许范围", showlegend=True)
     if bloom_on and visc_on:
-        figure.add_shape(type="rect", x0=req.bloom_min, x1=req.bloom_max,
-                         y0=req.visc_min, y1=req.visc_max, **area)
+        keys = ("bloom_min","bloom_max","visc_min","visc_max")
+        if not set(keys).intersection(req.omitted_quality_bounds):
+            figure.add_shape(type="rect", x0=style_bound(req,keys[0]), x1=style_bound(req,keys[1]),
+                             y0=style_bound(req,keys[2]), y1=style_bound(req,keys[3]), **area)
+        else:
+            for key in keys:
+                if key not in req.omitted_quality_bounds:
+                    if key.startswith("bloom"): figure.add_vline(x=style_bound(req,key),line=edge)
+                    else: figure.add_hline(y=style_bound(req,key),line=edge)
         if not {"bloom_target", "visc_target"}.intersection(req.omitted_quality_bounds):
             figure.add_scatter(x=[req.bloom_target], y=[req.visc_target], name="订单目标", mode="markers",
                                marker=dict(symbol="circle-open", size=24, color="#127557", line=dict(width=3)),
