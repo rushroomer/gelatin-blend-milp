@@ -125,7 +125,7 @@ def production_html(workbook, snapshot, solution_id):
                 if isinstance(value, float):
                     value = f"{value:.6g}"
                 html.append(
-                    f'<td rowspan="{rowspan}" colspan="{colspan}" style="text-align:{align};font-size:{(cell.font.sz or 10) * 0.9:.2f}pt;font-weight:{700 if cell.font.bold else 400}">{escape(str(value))}</td>'
+                    f'<td rowspan="{rowspan}" colspan="{colspan}" data-cell="{cell.coordinate}" style="text-align:{align};font-size:{(cell.font.sz or 10) * 0.9:.2f}pt;font-weight:{700 if cell.font.bold else 400}">{escape(str(value))}</td>'
                 )
             html.append("</tr>")
         html.extend(

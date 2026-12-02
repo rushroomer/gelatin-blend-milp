@@ -1,4 +1,5 @@
 """Build the offline and hosted order page from the same order and stock as the desktop demo."""
+import base64
 import argparse
 import csv
 import json
@@ -28,6 +29,10 @@ def build(output):
     data = dict(step=100, lots=lots, order=dict(kg=default["target_weight_kg"], minKg=default["min_use_kg"],
                 **{key: [default.get(f"{key}_{part}") for part in ("min","target","max")] for key in ("bloom","visc")}))
     data["form"] = (HERE / "production_template.html").read_text(encoding="utf-8")
+    for key, name in (("editor","paper_editor.js"),("zip","paper_zip.js"),("tools","paper_tools.html")):
+        data[key] = (ROOT / "src" / name).read_text(encoding="utf-8")
+    data["originalOrders"] = json.loads((ROOT / "src/original_orders.json").read_text(encoding="utf-8"))
+    data["book"] = base64.b64encode((ROOT / "src/production_form.xlsx").read_bytes()).decode()
     sections = {"STYLES": (HERE / "screen.css").read_text(encoding="utf-8"),
                 "DATA": "const DATA = " + json.dumps(data, ensure_ascii=False).replace("<", r"\u003c") + ";",
                 "SOLVER": (HERE / "solver.js").read_text(encoding="utf-8"),

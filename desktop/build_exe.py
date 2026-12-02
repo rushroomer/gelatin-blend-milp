@@ -53,7 +53,7 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
     files = [PROJECT / name for name in (
         "VERSION", "一键启动Demo.bat", "README_演示指南.md", "app.py", "run_excel_demo.py", "historical_order_trial.py", "historical_free_search.py",
         "blend_tool.py", "history_windows.py", "learn_history.py", "historical_response_study.py", "src/product_history.json", "src/history_profiles.json", "src/example_inventory.csv", "src/example_order.json", "README.md", "requirements.txt",
-        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx",
+        "AGENT_INTERFACE.md", "PRESSURE_RESULTS.md", "src/solver_replay.html", "src/production_form.xlsx", "src/paper_zip.js", "src/paper_zip_LICENSE.txt", "src/paper_tools.html", "src/paper_editor.js", "src/original_orders.json",
         "演示用半成品库存表.xlsx", ".streamlit/config.toml",
     )]
     for folder, pattern in ((".", "tests_*.py"), ("src", "*.py"), ("desktop", "*.py"), ("desktop", "*.cs"),
@@ -108,7 +108,7 @@ def main() -> None:
             if FREE_SEARCH_REPORT.is_file():
                 bundle.write(FREE_SEARCH_REPORT, FREE_SEARCH_REPORT.relative_to(PROJECT))
             bundle.write(PROJECT / "演示用半成品库存表.xlsx", "演示用半成品库存表.xlsx")
-            for name in ("example_inventory.csv", "example_order.json"):
+            for name in ("example_inventory.csv", "example_order.json", "paper_zip.js", "paper_zip_LICENSE.txt", "paper_tools.html", "paper_editor.js", "original_orders.json"):
                 bundle.write(PROJECT / "src" / name, "src/" + name)
             bundle.write(PROJECT / "src" / "product_history.json", "src/product_history.json")
             bundle.write(PROJECT / "src" / "history_profiles.json", "src/history_profiles.json")

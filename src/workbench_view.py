@@ -216,23 +216,25 @@ def render_contributions(req, sol):
             + _effective_bv(i, req.use_calibration)[axis] * i.used_kg / sol.total_kg
         )
     unit = "mPa·s" if axis else "g"
+    from .recipe_charts import lot_colors
+    from html import escape
+    colors = lot_colors(sums)
+    total = sum(sums.values())
     fig = go.Figure()
-    for lot, v in sorted(sums.items(), key=lambda kv: -kv[1]):
-        fig.add_bar(
-            name=lot,
-            y=["混配预测"],
-            x=[v],
-            orientation="h",
-            hovertemplate=f"{lot} · %{{x:.4g}} {unit}<extra></extra>",
-        )
-    fig.update_layout(
-        barmode="stack",
-        height=220,
-        margin=dict(l=5, r=12, t=8, b=10),
-        xaxis_title=f"{METRIC_LABELS[metric]}贡献 ({unit})",
-        legend=dict(orientation="h"),
-    )
-    st.plotly_chart(fig, width="stretch", key="contribution_chart")
+    legend = []
+    for lot, value in sorted(sums.items(), key=lambda kv: -kv[1]):
+        pct = f"{value/total:.1%}" if total else "—"
+        fig.add_bar(name=lot, y=["混配预测"], x=[value], orientation="h",
+                    marker_color=colors[lot], text=[pct], textposition="inside",
+                    insidetextanchor="middle", textfont_color="white",
+                    hovertemplate=f"{escape(lot)} · {pct}<br>%{{x:.4g}} {unit}<extra></extra>")
+        legend.append(f'<span style="white-space:nowrap"><b style="color:{colors[lot]}">●</b> {escape(lot)}　{pct}</span>')
+    fig.update_layout(barmode="stack", height=190, showlegend=False,
+                      uniformtext=dict(minsize=12,mode="hide"), margin=dict(l=8,r=16,t=8,b=56),
+                      xaxis=dict(title=dict(text=f"{METRIC_LABELS[metric]}贡献（{unit}）",standoff=12),automargin=True),
+                      yaxis=dict(automargin=True))
+    st.plotly_chart(fig,width="stretch",key="contribution_chart")
+    st.html('<div style="display:flex;gap:8px 20px;flex-wrap:wrap">'+"".join(legend)+'</div>')
     st.caption(f"各段按批次属性 × 投料重量 ÷ 总投料量计算，合计 {sum(sums.values()):.6g} {unit}。")
 
 

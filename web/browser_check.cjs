@@ -42,7 +42,10 @@ async function check(html, pictures) {
     await page.locator("#bloomErr").fill("2");
     assert.equal(await page.locator("#bloom0").inputValue(),"225.4");
     await page.locator("#production summary").click();
-    await page.locator("#batch").fill("TEST-101");
+    const form = page.frameLocator("#formPreview");
+    await form.locator('[data-cell="D5"]').fill("TEST-101");
+    await form.locator("#paper-save").click();
+    await form.locator("#paper-history").selectOption({index:1});
     await page.frameLocator("#formPreview").getByText("TEST-101",{exact:true}).waitFor();
     await page.locator("#bloomMode").selectOption("range");
     await page.locator("#stock").selectOption("A");

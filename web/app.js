@@ -206,7 +206,7 @@ function chart(order, plan, chosen) {
     txt((L + W - R) / 2, H - 2, "冻力 (g)", "middle");
   const target = xt !== null && yt !== null;
   if (target)
-    for (const l of chosen) svg += line(x(l.bloom), y(l.visc), x(xt), y(yt), "#48897c", "4 3", 1.7);
+    for (const l of chosen) svg += line(x(l.bloom), y(l.visc), x(xt), y(yt), batchColor(l,chosen), "4 3", 1.7);
   if (xt !== null && !target) svg += line(x(xt), T, x(xt), H - B, "#a57947", "4 3");
   if (yt !== null && !target) svg += line(L, y(yt), W - R, y(yt), "#a57947", "4 3");
   const occupied = [];
@@ -218,7 +218,7 @@ function chart(order, plan, chosen) {
       xx +
       '" cy="' +
       yy +
-      '" r="' + (14*Math.sqrt(lot.kg/plan.weights.reduce((a,b)=>a+b,0))) + '" fill="#197d6e" stroke="white" stroke-width="1.5"><title>' +
+      '" r="' + (14*Math.sqrt(lot.kg/plan.weights.reduce((a,b)=>a+b,0))) + '" fill="' + batchColor(lot,chosen) + '" stroke="white" stroke-width="1.5"><title>' +
       lot.id +
       " · " +
       fmt(lot.kg) +
@@ -229,7 +229,7 @@ function chart(order, plan, chosen) {
         occupied.every((p) => Math.abs(p[0] - tx) > 45 || Math.abs(p[1] - a) > 11),
       ) ?? yy + 20;
     occupied.push([tx, ty]);
-    svg += txt(tx, ty, lot.id, "middle", "#185a50", 12);
+    svg += txt(tx, ty, lot.id, "middle", batchColor(lot,chosen), 12);
   }
   if (target)
     svg +=
@@ -251,6 +251,11 @@ function chart(order, plan, chosen) {
     '<div class="legend"><span><i class="lg-lot"></i>入选半成品</span>' +
     (xt !== null || yt !== null ? '<span><i class="lg-target"></i>订单目标</span>' : "") +
     '<span><i class="lg-pred"></i>配方预测</span></div>';
+}
+function batchColor(lot,chosen) {
+  const palette=["#176e92","#a64e20","#427431","#78539e","#a63f63","#007973","#655b27","#475caa"];
+  const i=chosen.map(item=>item.id).sort().indexOf(lot.id);
+  return palette[i]||"hsl("+((i*137.5)%360)+" 55% 40%)";
 }
 function display() {
   const { order, plans } = current,
@@ -282,29 +287,35 @@ function display() {
     )
     .join("");
   el("items").replaceChildren();
+  for(const metric of ["bloom","visc"])el(metric+"-share").hidden=!order[metric];
   for (const lot of chosen) {
     const tr = document.createElement("tr");
     addCell(tr, "td", lot.id);
     addCell(tr, "td", fmt(lot.kg) + " kg");
     addCell(tr, "td", fmt((100 * lot.kg) / plan.total) + "%");
+    tr.firstChild.style.borderLeft="5px solid "+batchColor(lot,chosen);
+    for(const metric of ["bloom","visc"]){
+      if(!order[metric])continue;
+      const sum=chosen.reduce((total,item)=>total+item.kg*item[metric],0);
+      addCell(tr,"td",order[metric]&&sum?fmt(100*lot.kg*lot[metric]/sum,1)+"%":"—");
+    }
     el("items").append(tr);
   }
   el("total").textContent = fmt(plan.total) + " kg";
   chart(order, plan, chosen);
   updateForm();
 }
-const formEdits = new Map();
-function formKey(){return JSON.stringify([current.order,current.plan.weights]);}
 function updateForm(){
   const {order,plan,chosen}=current;
-  const edits=formEdits.get(formKey())||["",""];
-  el("batch").value=edits[0];el("note").value=edits[1];
-  const cells={B4:"食品添加剂 明胶",B5:"客户自定",D5:edits[0],D6:fmt(order.kg)+" kg",B17:fmt(plan.total),D17:order.bloom?fmt(plan.bloom,3):"",E17:order.visc?fmt(plan.visc,4):"",B21:edits[1],PLAN:Number(el("choice").value)+1};
-  chosen.forEach((lot,i)=>{const row=10+i;cells["A"+row]=lot.id;cells["B"+row]=lot.kg;cells["D"+row]=order.bloom?lot.bloom:"";cells["E"+row]=order.visc?lot.visc:"";});
-  el("formPreview").srcdoc=DATA.form.replace(/\{\{(\w+)\}\}/g,(_,key)=>String(cells[key]??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;"));
+  const values={B4:"食品添加剂 明胶",B5:"客户自定",D6:order.kg+" kg",B17:plan.total,D17:order.bloom?plan.bloom:"",E17:order.visc?plan.visc:""};
+  chosen.forEach((lot,i)=>{const row=10+i;values["A"+row]=lot.id;values["B"+row]=lot.kg;values["D"+row]=order.bloom?lot.bloom:"";values["E"+row]=order.visc?lot.visc:"";});
+  const label="方案 "+(Number(el("choice").value)+1)+" · "+order.kg+" kg";
+  const table=DATA.form.match(/<table>[\s\S]*?<\/table>/)[0];
+  const config={key:JSON.stringify([order,plan.weights]),label,values,changes:{},table,originalOrders:DATA.originalOrders,xlsx:DATA.book};
+  const script=DATA.zip+"\n"+DATA.editor+"\nstartPaper("+JSON.stringify(config).replaceAll("<","\\u003c")+");";
+  el("formPreview").srcdoc=DATA.form.replace("{{PLAN}}",label).replace("<body>","<body>"+DATA.tools).replace("</body>",()=>"<script>"+script+"</scr"+"ipt></body>");
   el("production").hidden=false;
 }
-for(const id of ["batch","note"])el(id).addEventListener("input",()=>{if(current){formEdits.set(formKey(),[el("batch").value,el("note").value]);updateForm();}});
 function warn(message) {
   current = null;
   el("production").hidden=true;el("formPreview").srcdoc="";
@@ -365,7 +376,6 @@ el("download").addEventListener("click", () => {
     rows = [
       ["明胶配方单", "库存 " + order.stock],
       ["订单重量 (kg)", order.kg],
-      ["生产批号",el("batch").value],["生产备注",el("note").value],
       ["半成品批号", "皮种", "投料量 (kg)", "占比 (%)"],
       ...chosen.map((l) => [l.id, l.source, l.kg, Number(((100 * l.kg) / plan.total).toFixed(3))]),
       ["合计", "", plan.total, 100],

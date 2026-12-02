@@ -9,6 +9,13 @@ from .milp_engine import _effective_bv
 from .style_profile import style_bound
 
 
+def lot_colors(lots):
+    palette = ["#176e92", "#a64e20", "#427431", "#78539e", "#a63f63", "#007973", "#655b27", "#475caa"]
+    unique = sorted(set(lots))
+    return {lot: palette[i] if i < len(palette) else f"hsl({(i*137.5)%360:.2f},55%,40%)"
+            for i,lot in enumerate(unique)}
+
+
 def _focus_range(lower, upper, target, prediction, min_span):
     left = min(lower, target, prediction)
     right = max(upper, target, prediction)
@@ -24,6 +31,7 @@ def _blend_prediction(req, sol):
 def batch_comparison_html(req, sol):
     """One consistent scale per metric, shared by every ingredient and the final blend."""
     selected = sorted(sol.items, key=lambda item: (-item.used_kg, item.batch_id, item.source_row))
+    colors = lot_colors(sol.lot_weights_kg)
     blend = _blend_prediction(req, sol)
     values = [_effective_bv(item, req.use_calibration) for item in selected] + [blend]
     headers, scales = [], {}
@@ -49,7 +57,7 @@ def batch_comparison_html(req, sol):
     def reading(n):
         return f"{n:.6f}".rstrip("0").rstrip(".")
 
-    def metric_cell(axis, value):
+    def metric_cell(axis, value, color, share):
         left, right, enabled, lo, target, hi = scales[axis]
         def pos(n):
             return 100 * (n-left) / (right-left)
@@ -67,14 +75,15 @@ def batch_comparison_html(req, sol):
             else:
                 amount = reading(abs(diff)) if abs(diff) >= 1e-6 else "&lt;0.000001"
                 delta = ("高 " if diff > 0 else "低 ") + amount
-        marks += f'<i class="bc-dot" style="left:{pos(value):.5f}%"></i>'
+        marks += f'<i class="bc-dot" style="left:{pos(value):.5f}%;background:{color}"></i>'
+        contribution = f" · 贡献 {share * value / blend[axis]:.1%}" if share is not None and blend[axis] else ""
         return (f'<div class="bc-cell" title="{value:.10g}">'
-                f'<div class="bc-values"><b>{reading(value)}</b><small>{delta}</small></div>'
+                f'<div class="bc-values"><b>{reading(value)}</b><small>{delta}{contribution}</small></div>'
                 f'<div class="bc-track" aria-hidden="true">{marks}</div></div>')
 
-    def row(label, detail, pair, css=""):
-        return (f'<div class="bc-row {css}"><div><strong>{label}</strong><div class="bc-sub">{detail}</div></div>'
-                + "".join(metric_cell(i, pair[i]) for i in scales) + '</div>')
+    def row(label, detail, pair, css="", color="#ac4c2c", share=None):
+        return (f'<div class="bc-row {css}"><div><strong style="border-left:4px solid {color};padding-left:5px">{label}</strong><div class="bc-sub">{detail}</div></div>'
+                + "".join(metric_cell(i, pair[i],color,share) for i in scales) + '</div>')
 
     checks = {check.metric_key: check for check in sol.qa_checks}
     checked = [checks[k] for k, field in (("bloom", "bloom"), ("viscosity", "visc"))
@@ -90,7 +99,7 @@ def batch_comparison_html(req, sol):
             detail += " · " + escape(item.storage_unit_id)
         elif lot_counts[item.batch_id] > 1:
             detail += f" · 原表第 {item.source_row} 行"
-        rows.append(row(escape(item.batch_id), detail, pair))
+        rows.append(row(escape(item.batch_id), detail, pair, color=colors[item.batch_id],share=item.used_kg/sol.total_kg))
 
     return """<style>
       .bc-wrap{max-width:1180px;container-type:inline-size}.bc-grid{border:1px solid #d6e1e3;border-radius:10px;overflow:hidden;background:white;color:#173442}
@@ -135,6 +144,7 @@ def quality_map(pool, req, sol, *, focus=False, selected_only=False):
     groups = {}
     for item in sorted(sol.items, key=lambda it: (-it.used_kg, it.batch_id, it.source_row)):
         groups.setdefault(_effective_bv(item, req.use_calibration), []).append(item)
+    colors = lot_colors(sol.lot_weights_kg)
     points = list(groups)
     amounts = [sum(it.used_kg for it in groups[p]) for p in points]
     details = {}
@@ -159,7 +169,7 @@ def quality_map(pool, req, sol, *, focus=False, selected_only=False):
                        mode="markers+text" if labels else "markers", text=labels or list(details.values()),
                        textposition=positions or "top center", textfont=dict(color="#294856", size=12),
                        customdata=list(details.values()), cliponaxis=False,
-                       marker=dict(color="#246693", opacity=.84, size=amounts, sizemode="area",
+                       marker=dict(color=[colors[groups[p][0].batch_id] if len({i.batch_id for i in groups[p]})==1 else "#59646e" for p in points], opacity=.9, size=amounts, sizemode="area",
                                    sizeref=2 * max(amounts) / 46**2, sizemin=3,
                                    line=dict(color="white", width=1.5)),
                        hovertemplate="%{customdata}<br>冻力 %{x:.6~f} g · 粘度 %{y:.6~f} mPa·s<extra></extra>")

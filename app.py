@@ -37,7 +37,7 @@ from src.excel_io import export_multi_plan_excel
 from src.production_form import export_simulated_production_form
 from src.history_habits import history_profile
 from src.recipe_output import ingredient_rows, quality_rows_for_sheet
-from src.recipe_charts import batch_comparison_html, quality_map
+from src.recipe_charts import lot_colors, batch_comparison_html, quality_map
 from src.milp_engine import OptimizationReport, RecipeSolution
 from src.inventory_balance import read_inventory
 from src.order_precheck import precheck_order
@@ -462,7 +462,8 @@ def _render_composition_visuals(pool: List[BatchItem], req: BlendRequest, sol: R
     st.markdown("#### 各批实际投料量")
     st.caption(f"共 {sol.total_kg:,} kg · {len(ranked)} 批 · "
                f"最重 {amounts[0]:,} kg − 最轻 {amounts[-1]:,} kg = {amounts[0]-amounts[-1]:,} kg")
-    fig_bar = go.Figure(go.Bar(y=labels, x=amounts, orientation="h", marker_color="#287B76",
+    colors = lot_colors(labels)
+    fig_bar = go.Figure(go.Bar(y=labels, x=amounts, orientation="h", marker_color=[colors[lot] for lot in labels],
                                text=[f"{v:,} kg　·　{v/sol.total_kg:.1%}" for v in amounts],
                                textposition="outside", cliponaxis=False,
                                hovertemplate="%{y}<br>%{x:,} kg<extra></extra>"))
@@ -833,32 +834,14 @@ else:
         )
 
     st.subheader("当前方案生产单")
-    form_key = f"{report.inventory_snapshot_hash}_{report.request_id}_{sol_active.solution_id}"
-    batch = st.text_input("生产批号", value=req.batch_no if req.effective_field_sources.get("batch_no")=="USER_EXPLICIT" else "", key="batch_"+form_key)
-    note = st.text_area("生产备注", value=req.order_note or "", key="note_"+form_key)
-    form_req = replace(req, batch_no=batch, order_note=note, effective_field_sources={**req.effective_field_sources,"batch_no":"USER_EXPLICIT","order_note":"USER_EXPLICIT"})
-    production_excel = export_simulated_production_form(form_req, sol_active)
-    form_col.download_button("下载当前方案的模拟生产单", production_excel,
-                             file_name=f"模拟生产单_方案{active_plan_idx+1}.xlsx",
-                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             width="stretch", on_click="ignore")
-    with st.expander("生产单预览与打印", expanded=True):
-        from src.print_forms import production_html, production_pdf
-        printable = production_html(production_excel, report.inventory_snapshot_hash, sol_active.solution_id)
-        st.iframe(printable.decode("utf-8"), height=660)
-        st.download_button("下载生产单打印稿", printable,"模拟生产单.html","text/html",on_click="ignore")
-        if st.button("生成 PDF", key="build_pdf"):
-            try:
-                state.pdf_export = ((signature,sol_active.solution_id,batch,note), production_pdf(printable))
-            except ValueError as exc:
-                st.warning(str(exc))
-        if state.get("pdf_export") and state.pdf_export[0] == (signature,sol_active.solution_id,batch,note):
-            st.download_button("下载生产单 PDF",state.pdf_export[1],"模拟生产单.pdf","application/pdf",on_click="ignore")
+    from src.paper_sheet import render_sheet
+    production_excel = export_simulated_production_form(req, sol_active)
+    render_sheet(production_excel, report.inventory_snapshot_hash, sol_active.solution_id, f"方案 {active_plan_idx+1}")
     workbench.render_balance(report, sol_active)
     if not {"bloom", "visc"}.intersection(req.disabled_quality):
         st.subheader("入选半成品的冻力与粘度")
         guide = "虚线从各批连到订单指定的目标。" if not {"bloom_target", "visc_target"}.issubset(req.omitted_quality_bounds) else ""
-        st.caption(f"蓝点越大，投料越多。{guide}绿色标出本单生效的质量边界，橙色菱形是混配预测。指向蓝点可查看批号和用量。")
+        st.caption(f"批次圆点越大，投料越多。{guide}绿色标出本单生效的质量边界，橙色菱形是混配预测。指向圆点可查看批号和用量。")
         st.plotly_chart(quality_map(pool, req, sol_active, selected_only=True), width="stretch",
                         key=f"quality_map_{sol_active.solution_id}", config={"displaylogo": False, "scrollZoom": False})
     with st.expander("查看各批投料与指标明细"):

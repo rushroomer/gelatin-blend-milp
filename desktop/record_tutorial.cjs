@@ -169,7 +169,7 @@ async function record() {
     await end();
 
     await begin('02','看每批投料与目标','在二维图中比较原料、订单目标与整套配方的预测值。');
-    await cue('蓝点是入选批次，虚线连到订单目标。点越大，这一批投得越多。');
+    await cue('每种颜色代表一个入选批次，虚线连到订单目标。点越大，这一批投得越多。');
     await showQualityPlot();
     await wait(900);
     markPoster();
@@ -180,12 +180,18 @@ async function record() {
     await end();
 
     await begin('03','导出生产单与余库','为当前方案下载生产单，再按实际投料计算剩余库存。');
-    await cue('下载所选方案的模拟生产单。Excel 中的批号和用量与页面一致。');
-    await download(text('下载当前方案的模拟生产单'),'教学模拟生产单.xlsx');
-    await focus(details('生产单预览与打印').locator('iframe').first());
-    await button('build_pdf');
-    await text('下载生产单 PDF').waitFor({timeout:45000});
-    await download(text('下载生产单 PDF'),'教学模拟生产单.pdf');
+    await cue('点击生产单上的任意单元格修改，保存后可在历史版本中重新打开。');
+    const sheet=page.frameLocator('iframe[title="可编辑生产单"]');
+    const note=sheet.locator('[data-cell="B21"]');
+    await note.fill('教学演示 · 包装前复核');await note.press('Tab');
+    await click(sheet.locator('#paper-save'));
+    await text('最近保存',false).waitFor();
+    await cue('Excel 导出当前编辑内容。打印时也可以选择保存为 PDF。');
+    await download(sheet.locator('#paper-export'),'教学模拟生产单.xlsx');
+    const printPage=await context.newPage();
+    await printPage.setContent(await sheet.locator('html').evaluate(e=>e.outerHTML));
+    await printPage.pdf({path:resolve('教学模拟生产单.pdf'),preferCSSPageSize:true});
+    await printPage.close();
     await cue('展开余库，核对本次投料和剩余数量。下载的文件可作为下一单的库存。');
     await reveal(key('generate_balance'));
     await button('generate_balance');

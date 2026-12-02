@@ -79,7 +79,7 @@
                     <tr>
                       <th scope="col">半成品批号</th>
                       <th scope="col">投料量</th>
-                      <th scope="col">占比</th>
+                      <th scope="col">投料占比</th><th id="bloom-share">冻力贡献</th><th id="visc-share">粘度贡献</th>
                     </tr>
                   </thead>
                   <tbody id="items"></tbody>
@@ -87,7 +87,7 @@
                     <tr>
                       <th scope="row">合计</th>
                       <td id="total"></td>
-                      <td>100%</td>
+                      <td>100%</td><td colspan="2"></td>
                     </tr>
                   </tfoot>
                 </table>
@@ -99,8 +99,6 @@
             </div>
           </section>
           <section class="panel" id="production" hidden><details><summary>当前方案生产单</summary>
-<label>生产批号<input id="batch" maxlength="100"></label>
-<label>生产备注<input id="note" maxlength="250"></label>
 <iframe title="当前方案生产单预览" id="formPreview" style="border:0;width:100%;height:630px"></iframe>
 </details></section><section class="panel graph-panel" id="graph-panel" hidden>
             <h2>入选批次与目标</h2>
