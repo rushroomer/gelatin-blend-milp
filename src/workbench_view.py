@@ -36,7 +36,7 @@ def base_state():
         cfg_excluded=[],
         cfg_order_id="",
         cfg_notes="",
-        cfg_budget=20,
+        cfg_budget=60,
         cfg_patches=[],
         patch_unknown=[],
     )
@@ -65,54 +65,20 @@ def render_preferences(pool, capacity):
         st.caption(
             "成本优先需要单价。库存轮转优先较早到期的库存，缺少到期日时参考检验或入库先后。批次精简优先使用较少的批号。"
         )
-    for m, label in METRIC_LABELS.items():
-        if not s["cfg_use_" + m]:
-            continue
-        cols = st.columns(2)
-        for col, k, title in zip(
-            cols, ("safety_margin", "headroom"), ("上下限各留余量", "高于下限的富余量")
-        ):
-            key = f"wb_{k}_{m}"
-            s[key] = profile.get(k, {}).get(m)
-
-            def save(key=key, k=k, m=m):
-                vals = s.cfg_style.setdefault(k, {})
-                if s[key]:
-                    vals[m] = s[key]
-                else:
-                    vals.pop(m, None)
-
-            col.number_input(
-                f"{label} · {title}",
-                min_value=0.0,
-                value=None,
-                step=1.0 if m == "bloom" else 0.01,
-                placeholder="按原规格",
-                key=key,
-                on_change=save,
-            )
-    sources_all = sorted(set(sources) | {v for p in profile.get("incompatible_sources", []) for v in p})
-    pairs = [(a, b) for i, a in enumerate(sources_all) for b in sources_all[i + 1 :]]
-    s["wb_pairs"] = [tuple(sorted(p)) for p in profile.get("incompatible_sources", [])]
-    st.multiselect(
-        "不可同配的皮种组合",
-        pairs,
-        key="wb_pairs",
-        format_func=lambda p: " 与 ".join(p),
-        on_change=lambda: s.cfg_style.update(incompatible_sources=[list(p) for p in s.wb_pairs]),
-    )
-    if not capacity:
-        state_field(st, "number_input", "求解时限（秒）", "cfg_budget", min_value=1, max_value=120, step=1)
 
 
 def render_patches(pool):
     s = st.session_state
     with st.expander("用一句话补充要求"):
+        st.caption("每条按示例填写，用逗号或换行分隔。点击解析后逐条核对，可修改或删除。")
+        st.code("只使用牛皮，最多使用4批，返回4套方案\n必用批号 B-101，排除批号 P-201\n每批至少500公斤，至少使用2批")
         raw = st.text_area(
             "补充要求", key="patch_draft", placeholder="只使用牛皮，每批至少 500 kg，生成 3 套方案"
         )
         if st.button("解析要求", key="parse_requirements"):
             found, unknown = parse_patches(raw)
+            unknown.extend(p["text"] for p in found if p["key"]=="budget")
+            found = [p for p in found if p["key"]!="budget"]
             s.cfg_patches = list({p["text"]: p for p in [*s.cfg_patches, *found]}.values())
             s.patch_unknown = unknown
             st.rerun()
@@ -136,7 +102,7 @@ def render_patches(pool):
                 revised = st.text_input("修改这条原话", value=p["text"], key=f"revise_{idx}_{p['text']}")
                 if st.button("保存修改", key=f"update_patch_{idx}"):
                     parsed, failed = parse_patches(revised)
-                    if len(parsed) == 1 and not failed:
+                    if len(parsed) == 1 and not failed and parsed[0]["key"] != "budget":
                         s.cfg_patches = [
                             parsed[0] if j == idx else old for j, old in enumerate(s.cfg_patches)
                         ]
@@ -152,6 +118,8 @@ def transfer_ui(order_fields, reset, load_spec):
     with st.expander("保存或载入订单条件"):
         original = order_fields(False)
         obj = product_template(original, s.cfg_patches, s.cfg_plan_limit, s.cfg_budget)
+        keys = ["min_mode","min_pct"] + [m+"_"+k for m in ("bloom","visc") for k in ("mode","pct","abs")]
+        obj["input_modes"] = {key:s["cfg_"+key] for key in keys}
         st.download_button(
             "保存订单条件", json.dumps(obj, ensure_ascii=False, indent=2), "订单条件.json",
             "application/json", on_click="ignore", key="save_product_template",
@@ -159,9 +127,17 @@ def transfer_ui(order_fields, reset, load_spec):
         upload = st.file_uploader("载入订单条件 JSON", type=["json"], key="product_template")
         if upload and st.button("应用订单条件", key="apply_product_template"):
             try:
-                order, patches, limit, budget = read_template(
-                    json.loads(upload.getvalue().decode("utf-8-sig"))
-                )
+                document = json.loads(upload.getvalue().decode("utf-8-sig"))
+                modes = document.pop("input_modes", {}) if isinstance(document,dict) else {}
+                if not isinstance(modes,dict) or set(modes)-set(keys):
+                    raise ValueError("订单输入方式无效。")
+                for key,value in modes.items():
+                    if key.endswith("mode"):
+                        allowed = ["固定重量","订单重量百分比"] if key=="min_mode" else ["手填上下限","目标 ± 百分比","目标 ± 数值"]
+                        if value not in allowed: raise ValueError("未知输入方式。")
+                    elif type(value) not in (float,int) or not 0<=value<float("inf") or (key=="min_pct" and value>100):
+                        raise ValueError("订单误差或投料百分比无效。")
+                order, patches, limit, budget = read_template(document)
             except (ValueError, UnicodeError) as exc:
                 st.error(str(exc))
                 return
@@ -185,14 +161,16 @@ def transfer_ui(order_fields, reset, load_spec):
                 cfg_brief={k: v for k, v in order.get("product_brief", {}).items() if k != "confirmed"},
                 cfg_style=order.get("style_profile", {}),
                 cfg_sources=order.get("allowed_sources", []),
-                cfg_patches=patches,
+                cfg_patches=[p for p in patches if p["key"]!="budget"],
                 cfg_order_id=order.get("batch_no", ""),
                 cfg_notes=order.get("order_note", ""),
-                cfg_budget=budget,
+                cfg_min_mode="固定重量", cfg_budget=60,
                 cfg_plan_limit=limit,
                 cfg_history_enabled=order.get("use_history_preference", True),
                 trial_metadata={k: order[k] for k in ("pack_spec", "bag_type", "mix_hours") if k in order},
             )
+            for key,value in modes.items():
+                s["cfg_"+key] = value if key.endswith("mode") else float(value)
             st.rerun()
 
 

@@ -8,7 +8,7 @@ from .agent_tools import execute_tool, make_capacity_call
 from .capacity import capacity_conditions
 from .data_loader import compute_inventory_snapshot_hash
 from .model_view import METRICS, quality_rows
-from .replay_view import render_replay, run_with_live_progress
+
 
 
 def _save_limits():
@@ -62,7 +62,7 @@ def render_capacity_review(pool, request, call, problem, go_to_step):
         st.warning(problem)
     elif st.button("开始测算可配量", key="capacity_solve", type="primary") or direct:
         with st.spinner("正在分别计算单套与多套方案，并逐套核对库存…"):
-            st.session_state["capacity_result"] = (call, run_with_live_progress(execute_tool, call, pool))
+            st.session_state["capacity_result"] = (call, execute_tool(call, pool))
         go_to_step(4)
     if st.button("修改测算条件", key="edit_capacity_review"):
         go_to_step(2)
@@ -123,8 +123,6 @@ def render_capacity_result(call, report):
     st.caption(
         "结果按模型预测的混配投料量计，不含生产损耗。每套配方的质量预测与库存用量均可在计算记录中复核。"
     )
-    with st.expander("查看求解过程"):
-        render_replay(report)
     with st.expander("查看 AI 调用及完整计算记录"):
         st.json(call)
         st.json(report)

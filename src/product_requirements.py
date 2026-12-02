@@ -210,7 +210,7 @@ def read_template(obj):
 
     if (
         not isinstance(obj, dict)
-        or set(obj) != {"schema", "order", "requirements", "max_solutions", "solve_budget_seconds"}
+        or set(obj) - {"input_modes"} != {"schema", "order", "requirements", "max_solutions", "solve_budget_seconds"}
         or obj["schema"] != TEMPLATE_SCHEMA
     ):
         raise ValueError("请选择本系统导出的产品需求单 JSON。")

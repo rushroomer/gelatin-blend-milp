@@ -35,7 +35,7 @@ class ToolCallError(ValueError):
 def _default_limit(order):
     manual = order.get("preferred_strategies") or [order.get("preferred_strategy", "customer_priority")]
     recipe = order.get("recipe_only", "so2_max" not in order and "chromium_max" not in order)
-    return 1 if recipe and manual == ["customer_priority"] else 10
+    return 4 if recipe and manual == ["customer_priority"] else 10
 
 
 def make_solve_call(
@@ -138,7 +138,7 @@ def build_order_request(params, pool):
 
 
 def make_capacity_call(
-    conditions, snapshot, max_runs=None, min_run_kg=1, max_run_kg=None, budget=20
+    conditions, snapshot, max_runs=None, min_run_kg=1, max_run_kg=None, budget=60
 ):
     return {
         "name": CAPACITY,
@@ -192,7 +192,7 @@ def capacity_call(pool, call):
         type(budget) not in (int, float)
         or not 0 <= budget <= DEFAULT_SOLVE_BUDGET_SECONDS
     ):
-        raise ToolCallError("INVALID_CALL", "求解时限必须在 0–20 秒内")
+        raise ToolCallError("INVALID_CALL", "求解时限必须在 0–60 秒内")
     req = build_order_request(dict(conditions, preferred_strategy="feasible_only"), pool)
     return capacity_report(pool, req, runs, minimum, maximum, budget)
 
@@ -376,7 +376,7 @@ def tool_definitions():
                 "max_runs": {"type": ["integer", "null"], "minimum": 1},
                 "min_run_kg": {"type": "integer", "minimum": 1},
                 "max_run_kg": {"type": ["integer", "null"], "minimum": 1},
-                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 20},
+                "solve_budget_seconds": {"type": "number", "minimum": 0, "maximum": 60},
             },
             ["inventory_snapshot_hash", "conditions"],
         ),

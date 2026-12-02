@@ -5,6 +5,8 @@ r"""
 """
 from __future__ import annotations
 
+from dataclasses import replace
+from decimal import Decimal, ROUND_CEILING
 import json
 import os
 import sys
@@ -31,7 +33,6 @@ from src.data_loader import (
 )
 from src.agent_tools import SELECT, build_order_request, make_solve_call, solve_call
 from src.capacity_view import capacity_input, render_capacity_limits, render_capacity_review, render_capacity_result
-from src.replay_view import render_replay, run_with_live_progress
 from src.excel_io import export_multi_plan_excel
 from src.production_form import export_simulated_production_form
 from src.history_habits import history_profile
@@ -216,11 +217,11 @@ def _show_relaxations(report):
 
 def _empty_order():
     _load_spec("220BL")
-    st.session_state.update(**workbench.base_state(), cfg_target_weight_kg=None, cfg_plan_limit=1, task_mode=ORDER_MODE, trial_metadata={},
+    st.session_state.update(**workbench.base_state(), cfg_target_weight_kg=10000, cfg_plan_limit=4, cfg_min_mode="订单重量百分比", cfg_min_pct=10.0, cfg_bloom_mode="手填上下限", cfg_visc_mode="手填上下限", cfg_bloom_pct=1.0, cfg_visc_pct=1.0, cfg_bloom_abs=1.0, cfg_visc_abs=.05, task_mode=ORDER_MODE, trial_metadata={},
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
                             cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
-                            cfg_weight_overflow_kg=0, capacity_result=None, solve_now=False,
+                            cfg_weight_overflow_kg=50, capacity_result=None, solve_now=False,
                             last_report=None, last_req_sig=None, selected_sol_id=None)
 
 
@@ -264,7 +265,7 @@ def _load_example():
             state["cfg_" + field] = sample.get(field)
     state.update(pool=read_inventory(stock, "演示库存 A.csv"), inventory_file_name="演示库存 A.csv",
                  inventory_bytes=stock, inventory_upload_error=None, cfg_target_weight_kg=sample["target_weight_kg"],
-                 cfg_min_use_kg=sample["min_use_kg"], cfg_history_enabled=False, wizard_step=3, solve_now=True)
+                 cfg_weight_overflow_kg=sample.get("weight_overflow_kg",0), cfg_min_mode="固定重量", cfg_min_use_kg=sample["min_use_kg"], cfg_history_enabled=False, wizard_step=3, solve_now=True)
 
 
 def _load_historical_order():
@@ -281,7 +282,7 @@ def _load_historical_order():
                   *(f"{key}_{part}" for key in METRICS for part in ("min","target","max"))):
         state["cfg_"+field] = order[field]
     state.update(pool=pool, inventory_file_name=TRIAL_STOCK.name, inventory_bytes=TRIAL_STOCK.read_bytes(), inventory_upload_error=None,
-                 cfg_plan_limit=args["max_solutions"], cfg_history_enabled=order["use_history_preference"],
+                 cfg_min_mode="固定重量", cfg_plan_limit=args["max_solutions"], cfg_history_enabled=order["use_history_preference"],
                  trial_metadata={k:order[k] for k in ("allowed_sources","batch_no","prod_date","pack_spec",
                                                         "bag_type","mix_hours","order_note","preferred_strategy")},
                  wizard_step=2)
@@ -347,6 +348,17 @@ def _metric_editor(panel, metric, capacity):
     if not panel.checkbox(f"{label}（{unit}）", key=key, on_change=_save_field, args=(key, key)):
         return
     step, fmt = (.01, "%.2f") if metric == "bloom" else (.0001, "%.4f")
+    mode = workbench.state_field(panel, "selectbox", "允许误差", "cfg_"+metric+"_mode",
+                                 options=["手填上下限","目标 ± 百分比","目标 ± 数值"])
+    if mode != "手填上下限":
+        _number(panel, "目标"+label, metric+"_target", low=0., step=step, fmt=fmt)
+        percent = mode == "目标 ± 百分比"
+        _number(panel, "允许误差（%）" if percent else f"允许误差（{unit}）",
+                metric+("_pct" if percent else "_abs"), low=0., step=.1 if percent else step)
+        bounds = _metric_bounds(state, metric)
+        if bounds[0] is not None:
+            panel.caption(f"允许范围 {bounds[0]:g} 至 {bounds[2]:g} {unit}")
+        return
     cols = panel.columns(2 if capacity else 3)
     names = [("min", "最低"), ("max", "最高")]
     if not capacity:
@@ -358,6 +370,19 @@ def _metric_editor(panel, metric, capacity):
 
 def _render_target():
     _number(st, "订单重量（kg）", "target_weight_kg", low=1, step=1, placeholder="填写投料重量")
+
+
+def _metric_bounds(state, metric):
+    target = state["cfg_"+metric+"_target"]
+    mode = state["cfg_"+metric+"_mode"]
+    if mode == "手填上下限":
+        return state["cfg_"+metric+"_min"], target, state["cfg_"+metric+"_max"]
+    pct = mode == "目标 ± 百分比"
+    error = state["cfg_"+metric+("_pct" if pct else "_abs")]
+    if target is None or error is None:
+        return None, None, None
+    delta = target * error / 100 if pct else error
+    return max(0., round(target-delta,10)), target, round(target+delta,10)
 
 
 def _order_fields(capacity):
@@ -373,10 +398,8 @@ def _order_fields(capacity):
     if state["cfg_brief"]:
         values["product_brief"] = dict(state["cfg_brief"])
     style = {k:v for k,v in state["cfg_style"].items() if v and not (capacity and k in ("objectives","preferred_storage_units"))}
-    for key in ("safety_margin","headroom"):
-        if key in style:
-            style[key] = {m:v for m,v in style[key].items() if state["cfg_use_"+m]}
-    style = {k:v for k,v in style.items() if v}
+    for key in ("safety_margin","headroom","incompatible_sources"):
+        style.pop(key,None)
     if style: values["style_profile"] = style
     if not capacity:
         if state["cfg_order_id"]: values["batch_no"] = state["cfg_order_id"]
@@ -386,22 +409,25 @@ def _order_fields(capacity):
                       use_history_preference=bool(state["cfg_history_enabled"] and history_profile(state["cfg_spec"], state["cfg_target_weight_kg"])))
     for metric in METRICS:
         if state["cfg_use_"+metric]:
-            for suffix in (("min", "max") if capacity else ("min", "target", "max")):
-                field = metric+"_"+suffix
-                if state["cfg_"+field] is not None:
-                    values[field] = state["cfg_"+field]
+            for suffix, value in zip(("min","target","max"), _metric_bounds(state,metric)):
+                if value is not None and (not capacity or suffix != "target"):
+                    values[metric+"_"+suffix] = value
     for field in BATCH_LIMITS:
         if state["cfg_"+field] is not None:
             values[field] = state["cfg_"+field]
+    if not capacity and state["cfg_min_mode"] == "订单重量百分比":
+        kg = Decimal(str(state["cfg_target_weight_kg"] or 0))
+        pct = Decimal(str(state["cfg_min_pct"] or 0))
+        values["min_use_kg"] = int((kg*pct/100).to_integral_value(rounding=ROUND_CEILING))
     return values
 
 
 def _effective_fields(capacity):
-    patches = st.session_state["cfg_patches"]
+    patches = [p for p in st.session_state["cfg_patches"] if p["key"] != "budget"]
     if capacity:
         patches = [p for p in patches if p["key"] not in ("max_solutions","budget","preferred_storage")]
     return merge_patches(_order_fields(capacity), patches, st.session_state["pool"],
-                         st.session_state["cfg_plan_limit"], st.session_state["cfg_budget"])
+                         st.session_state["cfg_plan_limit"], 60)
 
 
 def _build_current_request(pool, *, capacity=False):
@@ -532,10 +558,14 @@ elif cur_step == 2:
         render_capacity_limits()
     else:
         _render_target()
+        st.caption("历史 3,099 张订单中，2,514 张计划投料 10,000 kg。")
     for panel, metric in zip(st.columns(2), METRICS):
         _metric_editor(panel, metric, capacity_mode)
 
     problem = cap_problem if capacity_mode else (" ".join(preflight["errors"]) if preflight else None)
+    for metric, (label, _) in METRICS.items():
+        if state["cfg_use_"+metric] and state["cfg_"+metric+"_mode"]!="手填上下限" and _metric_bounds(state,metric)[0] is None:
+            problem = f"请填写{label}目标与允许误差。"
     if problem:
         st.warning(problem)
     if st.button("测算库存可配量" if capacity_mode else "生成配方单", key="solve_order_now", type="primary",
@@ -545,6 +575,13 @@ elif cur_step == 2:
     with st.expander("选材限制与备选配方" if not capacity_mode else "选材限制"):
         st.caption("批数按不同半成品批号计算。投料差比较选中批号里最重和最轻的一批。")
         for col, (field, (label, low)) in zip(st.columns(2) + st.columns(2), BATCH_LIMITS.items()):
+            if field == "min_use_kg" and not capacity_mode:
+                mode = workbench.state_field(col,"selectbox","单批最低投料方式","cfg_min_mode",
+                                             options=["订单重量百分比","固定重量"])
+                if mode == "订单重量百分比":
+                    workbench.state_field(col,"number_input","占订单重量（%）","cfg_min_pct",min_value=0.,max_value=100.,step=.5)
+                    col.caption(f"每个入选批号至少 {_order_fields(False)['min_use_kg']:,} kg")
+                    continue
             placeholder = f"默认 {DEFAULT_MIN_USE_KG} kg" if field == "min_use_kg" else "不限"
             _number(col, label, field, low=low, step=1, placeholder=placeholder)
             if field == "min_use_kg":
@@ -560,21 +597,11 @@ elif cur_step == 2:
                 state["history_switch"] = state["cfg_history_enabled"]
                 st.checkbox(f"条件相同时参考同规格的 {profile['n']} 张历史配方", key="history_switch",
                             on_change=_save_field, args=("history_enabled", "history_switch"))
-    with st.expander("来源、配方偏好与求解时间"):
+    with st.expander("来源与配方偏好"):
         workbench.render_preferences(pool, capacity_mode)
-        if not capacity_mode:
-            workbench.state_field(st,"text_input","订单批号","cfg_order_id",max_chars=100)
-            workbench.state_field(st,"text_input","生产备注","cfg_notes",max_chars=250)
     if not capacity_mode:
         workbench.render_patches(pool)
         workbench.transfer_ui(_order_fields, _empty_order, _load_spec)
-    if not current_result and state.get("last_report"):
-        old = state.last_report
-        with st.expander("上次配方 · 条件或库存已变更"):
-            st.caption(f"基于库存 {old.inventory_snapshot_hash}，请按新条件重新求解。")
-            if old.solutions and old.is_strictly_feasible:
-                st.dataframe(ingredient_rows(state.last_req, old.solutions[0]), hide_index=True, width="stretch")
-
     if requested_step == 4 and not current_result:
         _go_to_step(3)
     if requested_step is not None and requested_step != cur_step:
@@ -594,6 +621,7 @@ elif cur_step == 3:
         st.subheader("按订单重量配料")
         st.info("还差订单重量。填写后即可开始计算。")
         _render_target()
+        st.caption("历史 3,099 张订单中，2,514 张计划投料 10,000 kg。")
         if st.button("改为测算库存可配量", key="choose_capacity"):
             state["task_mode"] = CAPACITY_MODE
             _go_to_step(2)
@@ -619,7 +647,7 @@ elif cur_step == 3:
             st.write(f"{a} 与 {b} 不可同配。")
     for p in state.cfg_patches:
         st.write(f"「{p['text']}」 · {PATCH_LABELS[p['key']]} {p['value']}")
-    st.caption(f"库存快照 {snapshot} · 最多 {limit} 套 · 求解时限 {budget} 秒")
+    st.caption(f"库存快照 {snapshot} · 最多 {limit} 套")
     if req.use_history_preference:
         profile = history_profile(req.spec, req.target_weight_kg)
         st.caption(f"参考 {profile['n']} 单 {req.spec} 历史配方 · 常用 {profile['batches'][1]:g} 批"
@@ -641,9 +669,9 @@ elif cur_step == 3:
     blocked = bool(preflight["errors"])
     direct = state.pop("solve_now", False)
     if (st.button("生成配方单", key="start_solve", type="primary", disabled=blocked) or direct) and not blocked:
-        with st.spinner(f"正在核对库存并求解配方 · 时限 {budget} 秒", show_time=True):
+        with st.spinner(f"正在核对库存并求解配方", show_time=True):
             try:
-                report = run_with_live_progress(solve_call, pool, call)
+                report = solve_call(pool, call)
             except (RuntimeError,ValueError,OSError) as exc:
                 st.error(f"本次求解未完成，可核对条件后重试。{exc}")
                 st.stop()
@@ -745,13 +773,6 @@ else:
         with st.container(border=True):
             for err in dict.fromkeys([*report.blocking_errors, *report.conflict_summary]):
                 st.markdown(f"- {err}")
-    if budget < 120 and (report.pipeline_status=="TIMEOUT_UNKNOWN" or
-            any(sol.solve_status=="FEASIBLE_TIME_LIMIT" for sol in report.solutions)):
-        longer = min(120, max(budget+1,budget*2))
-        if st.button(f"按 {longer} 秒重新核对本单",key="longer_budget"):
-            state.cfg_budget = longer
-            state.cfg_patches = [p for p in state.cfg_patches if p["key"]!="budget"]
-            _go_to_step(3)
     _show_relaxations(report)
 
     # 诊断报告与可行方案使用不同的展示区域。
@@ -811,21 +832,27 @@ else:
             use_container_width=True, on_click="ignore",
         )
 
-    production_excel = export_simulated_production_form(req, sol_active)
+    st.subheader("当前方案生产单")
+    form_key = f"{report.inventory_snapshot_hash}_{report.request_id}_{sol_active.solution_id}"
+    batch = st.text_input("生产批号", value=req.batch_no if req.effective_field_sources.get("batch_no")=="USER_EXPLICIT" else "", key="batch_"+form_key)
+    note = st.text_area("生产备注", value=req.order_note or "", key="note_"+form_key)
+    form_req = replace(req, batch_no=batch, order_note=note, effective_field_sources={**req.effective_field_sources,"batch_no":"USER_EXPLICIT","order_note":"USER_EXPLICIT"})
+    production_excel = export_simulated_production_form(form_req, sol_active)
     form_col.download_button("下载当前方案的模拟生产单", production_excel,
                              file_name=f"模拟生产单_方案{active_plan_idx+1}.xlsx",
                              mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              width="stretch", on_click="ignore")
-    with st.expander("打印本方案的生产单"):
+    with st.expander("生产单预览与打印", expanded=True):
         from src.print_forms import production_html, production_pdf
         printable = production_html(production_excel, report.inventory_snapshot_hash, sol_active.solution_id)
+        st.iframe(printable.decode("utf-8"), height=660)
         st.download_button("下载生产单打印稿", printable,"模拟生产单.html","text/html",on_click="ignore")
         if st.button("生成 PDF", key="build_pdf"):
             try:
-                state.pdf_export = ((signature,sol_active.solution_id), production_pdf(printable))
+                state.pdf_export = ((signature,sol_active.solution_id,batch,note), production_pdf(printable))
             except ValueError as exc:
                 st.warning(str(exc))
-        if state.get("pdf_export") and state.pdf_export[0] == (signature,sol_active.solution_id):
+        if state.get("pdf_export") and state.pdf_export[0] == (signature,sol_active.solution_id,batch,note):
             st.download_button("下载生产单 PDF",state.pdf_export[1],"模拟生产单.pdf","application/pdf",on_click="ignore")
     workbench.render_balance(report, sol_active)
     if not {"bloom", "visc"}.intersection(req.disabled_quality):
@@ -837,6 +864,4 @@ else:
     with st.expander("查看各批投料与指标明细"):
         _render_composition_visuals(pool, req, sol_active)
         workbench.render_contributions(req, sol_active)
-    with st.expander("查看求解过程"):
-        render_replay(report.to_agent_dict())
-        _render_agent_result(report)
+    _render_agent_result(report)

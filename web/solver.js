@@ -25,7 +25,8 @@ function trial(order, lots, step) {
   function take(i, remaining) {
     if (i < lots.length) {
       const cap = Math.min(available[i], remaining);
-      for (let kg = 0; kg <= cap; kg += step) {
+      const start = i === lots.length-1 ? Math.max(0,Math.ceil((remaining-(order.overflow||0))/step)*step) : 0;
+      for (let kg = start; kg <= cap; kg += step) {
         if (kg && kg < order.minKg) continue;
         weights[i] = kg;
         take(i + 1, remaining - kg);
@@ -33,10 +34,11 @@ function trial(order, lots, step) {
       weights[i] = 0;
       return;
     }
-    if (remaining) return;
+    const total=weights.reduce((a,b)=>a+b,0);
+    if(total<order.kg || total>order.kg+(order.overflow||0)) return;
     const sum = (key) => weights.reduce((v, kg, j) => v + kg * lots[j][key], 0);
     const plan = {
-      weights: [...weights],
+      total, weights: [...weights],
       batches: weights.filter(Boolean).length,
       cost: sum("price"),
       error: 0,
@@ -44,7 +46,7 @@ function trial(order, lots, step) {
     for (const key of ["bloom", "visc"]) {
       const bounds = order[key];
       if (!bounds) continue;
-      const value = sum(key) / order.kg;
+      const value = sum(key) / total;
       const [low, , high] = bounds;
       if ((low !== null && value < low - EPS) || (high !== null && value > high + EPS)) return;
       plan[key] = value;
@@ -52,7 +54,7 @@ function trial(order, lots, step) {
     }
     plans.push(plan);
   }
-  if (capacity >= order.kg) take(0, order.kg);
+  if (capacity >= order.kg) take(0, order.kg+(order.overflow||0));
   plans.sort((a, b) => {
     for (const key of ranking[order.style]) {
       const diff = a[key] - b[key];

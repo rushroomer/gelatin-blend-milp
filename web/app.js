@@ -32,8 +32,16 @@ for (const [key, axis] of Object.entries(axes)) {
   });
   el("metrics").append(row);
 }
-el("kg").value = DATA.order.kg;
+el("kg").value = 10000;
+for (const lot of DATA.lots) lot.stock.C = lot.stock.A * 3;
+el("stock").add(new Option("演示库存 C · 12,300 kg", "C"), 0);
+el("stock").value="C";
 el("minKg").value = DATA.order.minKg;
+for(const [key,axis] of Object.entries(axes)){
+  const group=document.createElement("div");
+  group.innerHTML='<label>'+axis.name+'误差方式<select id="'+key+'Mode"><option value="range">手填上下限</option><option value="pct">目标 ± 百分比</option><option value="abs">目标 ± 数值</option></select></label><label hidden>允许误差<input id="'+key+'Err" type="number" min="0" step="any" value="1"></label>';
+  el("metrics").append(group);
+}
 function readOrder() {
   const order = {
     kg: el("kg").valueAsNumber,
@@ -42,8 +50,17 @@ function readOrder() {
     style: el("style").value,
     family: el("family").value,
   };
-  if (!Number.isSafeInteger(order.kg) || order.kg <= 0 || order.kg % DATA.step)
-    throw Error("请输入正数订单重量，按 " + DATA.step + " kg 递增。");
+  order.overflow=el("overflow").valueAsNumber;
+  if(!Number.isSafeInteger(order.overflow)||order.overflow<0)throw Error("允许多投量应为非负整数。");
+  if(el("minMode").value==="pct"){
+    const pct=el("minPct").valueAsNumber;
+    if(!Number.isFinite(pct)||pct<0||pct>100)throw Error("单批最低百分比应在 0 至 100 之间。");
+    order.minKg=Math.ceil(order.kg*pct/100);
+  }
+  el("minKg").disabled=el("minMode").value==="pct";
+  el("minPct").disabled=!el("minKg").disabled;
+  if (!Number.isSafeInteger(order.kg) || order.kg <= 0)
+    throw Error("订单重量应为正整数 kg。");
   if (!Number.isSafeInteger(order.minKg) || order.minKg < 0)
     throw Error("每批最低投料应为零或正整数。");
   for (const [key, axis] of Object.entries(axes)) {
@@ -59,6 +76,15 @@ function readOrder() {
     if (!active) {
       order[key] = null;
       continue;
+    }
+    const mode=el(key+"Mode").value;
+    const err=el(key+"Err");
+    err.parentElement.hidden=mode==="range";
+    if(mode!=="range"){
+      if(bounds[1]===null||!Number.isFinite(err.valueAsNumber)||err.valueAsNumber<0)throw Error("请填写目标和非负误差。");
+      const delta=err.valueAsNumber*(mode==="pct"?bounds[1]/100:1);
+      bounds[0]=Math.max(0,bounds[1]-delta);bounds[2]=bounds[1]+delta;
+      for(const i of [0,2]){el(key+i).value=Number(bounds[i].toFixed(8));el(key+i).disabled=true;}
     }
     const values = bounds.filter((v) => v !== null);
     if (!values.length) throw Error("请填写" + axis.name + "的下限、目标或上限，也可取消勾选。");
@@ -192,7 +218,7 @@ function chart(order, plan, chosen) {
       xx +
       '" cy="' +
       yy +
-      '" r="5.5" fill="#197d6e" stroke="white" stroke-width="1.5"><title>' +
+      '" r="' + (14*Math.sqrt(lot.kg/plan.weights.reduce((a,b)=>a+b,0))) + '" fill="#197d6e" stroke="white" stroke-width="1.5"><title>' +
       lot.id +
       " · " +
       fmt(lot.kg) +
@@ -260,14 +286,28 @@ function display() {
     const tr = document.createElement("tr");
     addCell(tr, "td", lot.id);
     addCell(tr, "td", fmt(lot.kg) + " kg");
-    addCell(tr, "td", fmt((100 * lot.kg) / order.kg) + "%");
+    addCell(tr, "td", fmt((100 * lot.kg) / plan.total) + "%");
     el("items").append(tr);
   }
-  el("total").textContent = fmt(order.kg) + " kg";
+  el("total").textContent = fmt(plan.total) + " kg";
   chart(order, plan, chosen);
+  updateForm();
 }
+const formEdits = new Map();
+function formKey(){return JSON.stringify([current.order,current.plan.weights]);}
+function updateForm(){
+  const {order,plan,chosen}=current;
+  const edits=formEdits.get(formKey())||["",""];
+  el("batch").value=edits[0];el("note").value=edits[1];
+  const cells={B4:"食品添加剂 明胶",B5:"客户自定",D5:edits[0],D6:fmt(order.kg)+" kg",B17:fmt(plan.total),D17:order.bloom?fmt(plan.bloom,3):"",E17:order.visc?fmt(plan.visc,4):"",B21:edits[1],PLAN:Number(el("choice").value)+1};
+  chosen.forEach((lot,i)=>{const row=10+i;cells["A"+row]=lot.id;cells["B"+row]=lot.kg;cells["D"+row]=order.bloom?lot.bloom:"";cells["E"+row]=order.visc?lot.visc:"";});
+  el("formPreview").srcdoc=DATA.form.replace(/\{\{(\w+)\}\}/g,(_,key)=>String(cells[key]??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;"));
+  el("production").hidden=false;
+}
+for(const id of ["batch","note"])el(id).addEventListener("input",()=>{if(current){formEdits.set(formKey(),[el("batch").value,el("note").value]);updateForm();}});
 function warn(message) {
   current = null;
+  el("production").hidden=true;el("formPreview").srcdoc="";
   el("recipe-title").textContent = "推荐配方单";
   el("status").textContent = "当前条件暂无配方";
   el("empty").hidden = false;
@@ -301,6 +341,7 @@ function recalc() {
         );
       return warn("按 100 kg 投料检查完当前库存，未找到同时满足所选指标和投料条件的组合。");
     }
+    answer.plans=answer.plans.slice(0,4);
     current = { order, plans: answer.plans };
     el("choice").replaceChildren();
     answer.plans.forEach((plan, i) =>
@@ -324,9 +365,10 @@ el("download").addEventListener("click", () => {
     rows = [
       ["明胶配方单", "库存 " + order.stock],
       ["订单重量 (kg)", order.kg],
+      ["生产批号",el("batch").value],["生产备注",el("note").value],
       ["半成品批号", "皮种", "投料量 (kg)", "占比 (%)"],
-      ...chosen.map((l) => [l.id, l.source, l.kg, Number(((100 * l.kg) / order.kg).toFixed(3))]),
-      ["合计", "", order.kg, 100],
+      ...chosen.map((l) => [l.id, l.source, l.kg, Number(((100 * l.kg) / plan.total).toFixed(3))]),
+      ["合计", "", plan.total, 100],
       [],
       ["指标", "下限", "目标", "上限", "配方预测", "单位"],
     ];
@@ -334,7 +376,7 @@ el("download").addEventListener("click", () => {
     if (order[k]) rows.push([axis.name, ...order[k], Number(plan[k].toFixed(6)), axis.unit]);
   rows.push(["原料成本 (元)", plan.cost]);
   const csv = rows
-    .map((row) => row.map((v) => '"' + String(v ?? "").replaceAll('"', '""') + '"').join(","))
+    .map((row) => row.map((v) => '"' + String(typeof v==="string" && /^[=+@\-\t\r]/.test(v) ? "'"+v : v ?? "").replaceAll('"', '""') + '"').join(","))
     .join("\r\n");
   const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" })),
     link = document.createElement("a");

@@ -27,6 +27,7 @@ def build(output):
                          stock={"A": int(row["结余数量"]), "B": int(stock_b[batch]["结余数量"])}))
     data = dict(step=100, lots=lots, order=dict(kg=default["target_weight_kg"], minKg=default["min_use_kg"],
                 **{key: [default.get(f"{key}_{part}") for part in ("min","target","max")] for key in ("bloom","visc")}))
+    data["form"] = (HERE / "production_template.html").read_text(encoding="utf-8")
     sections = {"STYLES": (HERE / "screen.css").read_text(encoding="utf-8"),
                 "DATA": "const DATA = " + json.dumps(data, ensure_ascii=False).replace("<", r"\u003c") + ";",
                 "SOLVER": (HERE / "solver.js").read_text(encoding="utf-8"),

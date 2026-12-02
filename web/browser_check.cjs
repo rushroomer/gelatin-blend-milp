@@ -22,10 +22,9 @@ async function check(html, pictures) {
     });
     await page.goto(pathToFileURL(path.resolve(html)).href);
     const text = (id) => page.locator("#" + id).innerText();
-    assert.match(await text("items"), /B-101[\s\S]*600 kg[\s\S]*B-102[\s\S]*600 kg/);
-    assert.match(await text("scores"), /43,800/);
-    assert.equal(await page.locator("#choice option").count(), 20);
-    assert.equal(await page.locator("#graph svg circle title").count(), 2);
+    assert.equal(await page.locator("#kg").inputValue(),"10000");
+    assert.equal(await page.locator("#choice option").count(),4);
+    assert.match(await text("total"),/10,000/);
     assert.doesNotMatch(await page.locator("body").innerText(), /糖果|胶囊|产品方/);
     if (pictures) {
       fs.mkdirSync(pictures, { recursive: true });
@@ -39,6 +38,20 @@ async function check(html, pictures) {
       await graph.screenshot({ path: path.join(pictures, "03 入选批次与目标.png") });
       await page.reload();
     }
+    await page.locator("#bloomMode").selectOption("pct");
+    await page.locator("#bloomErr").fill("2");
+    assert.equal(await page.locator("#bloom0").inputValue(),"225.4");
+    await page.locator("#production summary").click();
+    await page.locator("#batch").fill("TEST-101");
+    await page.frameLocator("#formPreview").getByText("TEST-101",{exact:true}).waitFor();
+    await page.locator("#bloomMode").selectOption("range");
+    await page.locator("#stock").selectOption("A");
+    await page.locator("#kg").fill("1200");
+    await page.locator("#more summary").click();
+    await page.locator("#minMode").selectOption("kg");
+    await page.locator("#minKg").fill("500");
+    await page.locator("#bloom0").fill("210");
+    await page.locator("#bloom2").fill("245");
     const d = page.waitForEvent("download");
     await page.locator("#download").click();
     const downloaded = await d;
@@ -50,14 +63,15 @@ async function check(html, pictures) {
     assert.match(await text("empty"), /300 kg/);
     assert.equal(await page.locator("#download").isDisabled(), true);
     assert.equal(await text("items"), "");
-    await page.locator("#more summary").click();
     await page.locator("#minKg").fill("300");
     assert.equal(await page.locator("#download").isDisabled(), false);
     assert.equal(await page.locator("#items tr").count(), 4);
     await page.locator("#kg").fill("1300");
     assert.match(await text("empty"), /100 kg/);
     await page.locator("#kg").fill("1250");
-    assert.match(await text("empty"), /100 kg/);
+    assert.match(await text("empty"), /50 kg/);
+    await page.locator("#stock").selectOption("A");
+    assert.match(await text("total"),/1,300/);
     await page.locator("#stock").selectOption("A");
     await page.locator("#kg").fill("800");
     await page.locator("#use-visc").uncheck();

@@ -1,6 +1,6 @@
 # 配料工具调用约定 v1
 
-适用演示版本 v2026.12.02.1
+适用演示版本 v2026.12.02.2
 
 前驱将定量订单交给 blend_solve_v1，将按区间询问最大产量的请求交给 blend_capacity_v1。后驱使用 blend_select_v1。桌面工作台与调用方共享 src/agent_tools.py 及求解器响应模型。此项目提供本地 Python 和 JSON 文件适配器。服务端需要把有权限的库存和当次报告传给适配器；下面示例中的文件路径由运行工具的应用控制。
 
@@ -26,7 +26,7 @@
 }
 ```
 
-预检输出 `BLOCKED` 或 `READY_FOR_SOLVER`，以及 `errors`、`usable_lots`、`usable_kg` 和逐指标 `ranges`。区间按实际库存重量从低到高、从高到低分别取满订单总量得到。通过预检后将同一订单送入 `blend_solve_v1`，验证多指标联合约束、批号和实际袋重。定量订单时限可设 0–120 秒，默认 20 秒；产量工具的时限范围为 0–20 秒。页面时限从 1 秒起。
+预检输出 `BLOCKED` 或 `READY_FOR_SOLVER`，以及 `errors`、`usable_lots`、`usable_kg` 和逐指标 `ranges`。区间按实际库存重量从低到高、从高到低分别取满订单总量得到。通过预检后将同一订单送入 `blend_solve_v1`，验证多指标联合约束、批号和实际袋重。定量订单时限可设 0–120 秒，默认 60 秒；产量工具的时限范围为 0–60 秒。桌面页面固定使用 60 秒。
 
 | 配方设置 | 求解与复核 |
 | --- | --- |
@@ -74,7 +74,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 - INVALID_INPUT / HARD_BLOCKED 返回订单或库存的阻断原因。INFEASIBLE 开头的状态按原单无解处理，建议放宽的参数需要订单方确认并重新求解。TIMEOUT_UNKNOWN 表示本次预算内尚未判定，SOLVER_ERROR 表示计算失败。
 - 格式错误或快照过期返回 `{"error":{"code":"…","message":"…"}}`。错误码包括 INVALID_CALL、STALE_INVENTORY、NO_STRICT_REPORT、SELECTION_MISMATCH。文件适配器在上述错误时退出码为 2，并保存错误响应。Excel 文件打不开等 I/O 错误应由编排层捕获。
 - 后驱调用必须提供 request_id、inventory_snapshot_hash 和 solution_id。运行端应取出同一次执行保存的可信完整报告，同时重新读取当前库存。选中后返回 schema_version、请求及快照 ID 和 solution。按 items[].storage_unit_id 与 used_kg 领用，按 lot_weights_kg 核对各批合计。选择操作只读。
-- 服务层应自行分配 run_id 并保存完整响应。相同 request_id 可对应不同时间的限时搜索，不能据此推断候选列表相同。默认 20 秒为求解预算；原生求解器退出、工作簿导出和页面渲染会影响实际等待时间。
+- 服务层应自行分配 run_id 并保存完整响应。相同 request_id 可对应不同时间的限时搜索，不能据此推断候选列表相同。默认 60 秒为求解预算；原生求解器退出、工作簿导出和页面渲染会影响实际等待时间。
 
 ## 用户问「现有库存最多能配多少」
 
@@ -117,7 +117,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 
 ## 定量配方的默认优先级
 
-前驱提交客户实际给出的字段。省略策略时，定量配方使用 customer_priority，默认返回一套，可用 max_solutions 取 1–10 套。核对 effective_request，后驱读取每套的 ranking_objectives 和 priority_stages。显式指定其他策略时按所选策略比较。blend_capacity_v1 始终分别最大化单套与多套共用库存的总投料量。
+前驱提交客户实际给出的字段。省略策略时，定量配方使用 customer_priority，默认返回四套，可用 max_solutions 取 1–10 套。核对 effective_request，后驱读取每套的 ranking_objectives 和 priority_stages。显式指定其他策略时按所选策略比较。blend_capacity_v1 始终分别最大化单套与多套共用库存的总投料量。
 
 | 优先级 | 如何计算 | 数据与状态 |
 | --- | --- | --- |

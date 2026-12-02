@@ -80,7 +80,7 @@ def check_demo(inventory_path: Path) -> None:
             assert order[field] == SPEC_KNOWLEDGE_BASE["240BL"][field]
         assert set(order) == {"recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
                               "min_use_kg","max_weight_spread_kg","bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"}
-        assert order["min_use_kg"] == 500
+        assert order["min_use_kg"] == 100
         assert order["spec"] == "240BL" and order["max_weight_spread_kg"] == 120
         print("PASS all spec switches refresh both metrics and preserve batch limits; wire values verified",flush=True)
         page.button(key="jump_step_2").click().run()
@@ -98,14 +98,14 @@ def check_demo(inventory_path: Path) -> None:
         report = page.session_state["last_report"]
         assert not page.exception and page.session_state["wizard_step"] == 4 and report.is_strictly_feasible
         plan = report.solutions[0]
-        assert min(plan.lot_weights_kg.values()) >= 500
+        assert min(plan.lot_weights_kg.values()) >= 100
         assert any(w.label == "下载当前方案的模拟生产单" for w in page.get("download_button"))
         charts = [json.loads(widget.proto.spec) for widget in page.get("plotly_chart")]
         assert any(any(t.get("name") == "入选半成品" for t in chart["data"]) for chart in charts)
-        assert plan.total_kg == 1000 and {q.metric_key for q in plan.qa_checks} == {"bloom","viscosity"}
+        assert 1000 <= plan.total_kg <= 1050 and {q.metric_key for q in plan.qa_checks} == {"bloom","viscosity"}
         payload = json.loads(page.json[0].value)
         assert payload == report.to_agent_dict()
-        assert any("求解记录时间轴" in frame.proto.srcdoc for frame in page.get("iframe"))
+        assert not any("求解记录时间轴" in frame.proto.srcdoc for frame in page.get("iframe"))
         book = openpyxl.load_workbook(BytesIO(page.session_state["multi_plan_excel_bytes"]),read_only=True)
         try:
             sheet = str(list(book.active.values))
@@ -122,6 +122,7 @@ def check_demo(inventory_path: Path) -> None:
         page.button(key="edit_conditions").click().run()
         page.checkbox(key="use_bloom").uncheck().run()
         page.checkbox(key="use_visc").uncheck().run()
+        page.number_input(key="number_weight_overflow_kg").set_value(0).run()
         for field, value in (("min_batches",2),("max_batches",2),("max_weight_spread_kg",0)):
             page.number_input(key="number_"+field).set_value(value).run()
         page.button(key="solve_order_now").click().run()
@@ -153,7 +154,7 @@ def check_demo(inventory_path: Path) -> None:
         user.number_input(key="number_target_weight_kg").set_value(1000).run()
         user.number_input(key="number_bloom_min").set_value(220.).run()
         user.number_input(key="number_visc_min").set_value(2.8).run()
-        user.text_area(key="patch_draft").set_value("只使用牛皮，30秒内给结果").run()
+        user.text_area(key="patch_draft").set_value("只使用牛皮，返回2套方案").run()
         user.button(key="parse_requirements").click().run()
         user.button(key="solve_order_now").click().run()
         assert user.session_state["wizard_step"] == 4
@@ -163,7 +164,7 @@ def check_demo(inventory_path: Path) -> None:
         user.button(key="jump_step_1").click().run()
         upload_stock("乙库存.csv",csv_a.replace(b"225",b"200"))
         assert user.session_state["wizard_step"] == 2 and user.session_state["cfg_target_weight_kg"]==1000
-        assert user.button(key="solve_order_now").proto.disabled and any("上次配方" in e.label for e in user.expander)
+        assert user.button(key="solve_order_now").proto.disabled and not any("上次配方" in e.label for e in user.expander)
         user.number_input(key="number_bloom_min").set_value(190.).run()
         assert not user.button(key="solve_order_now").proto.disabled
         user.button(key="delete_patch_0").click().run()
@@ -172,7 +173,8 @@ def check_demo(inventory_path: Path) -> None:
         historical = ROOT / "演示交付" / "历史订单试算" / "历史订单2204116_工具调用.json"
         if historical.is_file():
             expected = json.loads(historical.read_text(encoding="utf-8"))
-            trial = AppTest.from_file(str(ROOT / "app.py"), default_timeout=45).run()
+            expected["arguments"]["solve_budget_seconds"] = 60
+            trial = AppTest.from_file(str(ROOT / "app.py"), default_timeout=95).run()
             trial.button(key="load_historical_order").click().run()
             assert trial.session_state["wizard_step"] == 2 and not trial.exception
             trial.button(key="review_conditions").click().run()

@@ -116,6 +116,12 @@ async function attach(p) {
 async function optionsForOrder() {
   await radio('order_spec_picker', '客户自定');
   await input('number_target_weight_kg',1200);
+  await reveal(key('number_weight_overflow_kg'));
+  await input('number_weight_overflow_kg',0);
+  await key('wb_cfg_min_mode').getByRole('combobox').click();
+  await page.getByRole('option',{name:'固定重量',exact:true}).click();
+  await ready();
+  await input('number_min_use_kg',500);
   for (const [metric,limits] of [['bloom',[210,230,245]],['visc',[2.6,3.05,3.3]]]) {
     for (const [index,side] of ['min','target','max'].entries()) {
       await input('number_'+metric+'_'+side,limits[index]);
@@ -171,16 +177,12 @@ async function record() {
     await expand('查看各批投料与指标明细');
     await focus(text('查看各批对混配结果的贡献'));
     await wait(1000);
-    await cue('展开求解过程，可以回看这次优化实际记录的配方变化。');
-    await expand('查看求解过程');
-    await focus(details('查看求解过程').locator('iframe').first());
-    await wait(1500);
     await end();
 
     await begin('03','导出生产单与余库','为当前方案下载生产单，再按实际投料计算剩余库存。');
     await cue('下载所选方案的模拟生产单。Excel 中的批号和用量与页面一致。');
     await download(text('下载当前方案的模拟生产单'),'教学模拟生产单.xlsx');
-    await expand('打印本方案的生产单');
+    await focus(details('生产单预览与打印').locator('iframe').first());
     await button('build_pdf');
     await text('下载生产单 PDF').waitFor({timeout:45000});
     await download(text('下载生产单 PDF'),'教学模拟生产单.pdf');
@@ -239,10 +241,6 @@ async function record() {
     await showQualityPlot();
     await wait(1000);
     markPoster();
-    await cue('回放中的数量随本次求解记录变化，右侧同步显示对应配方。');
-    await expand('查看求解过程');
-    await focus(details('查看求解过程').locator('iframe').first());
-    await wait(1800);
     await end();
   }
 }

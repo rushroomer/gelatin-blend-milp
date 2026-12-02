@@ -160,7 +160,7 @@ def quality_map(pool, req, sol, *, focus=False, selected_only=False):
                        textposition=positions or "top center", textfont=dict(color="#294856", size=12),
                        customdata=list(details.values()), cliponaxis=False,
                        marker=dict(color="#246693", opacity=.84, size=amounts, sizemode="area",
-                                   sizeref=2 * max(amounts) / 36**2, sizemin=5,
+                                   sizeref=2 * max(amounts) / 46**2, sizemin=3,
                                    line=dict(color="white", width=1.5)),
                        hovertemplate="%{customdata}<br>冻力 %{x:.6~f} g · 粘度 %{y:.6~f} mPa·s<extra></extra>")
 

@@ -44,7 +44,7 @@ from .data_loader import (
 SCHEMA_VERSION = "1.1.0"
 from .style_profile import add_source_isolation, isolated, rotation_costs, style_bound
 
-DEFAULT_SOLVE_BUDGET_SECONDS = 20.0
+DEFAULT_SOLVE_BUDGET_SECONDS = 60.0
 MAX_SOLVE_BUDGET_SECONDS = 120.0
 BLOOM_ERROR_SCALE = 2.0
 VISC_ERROR_SCALE = 0.05
