@@ -31,7 +31,8 @@ from src.data_loader import (
     compute_inventory_snapshot_hash,
     load_inventory_pool,
 )
-from src.agent_tools import SELECT, build_order_request, make_solve_call, solve_call
+from src.agent_tools import SELECT, build_order_request, make_solve_call
+from src.desktop_deadline import solve_desktop_order
 from src.capacity_view import capacity_input, render_capacity_limits, render_capacity_review, render_capacity_result
 from src.excel_io import export_multi_plan_excel
 from src.production_form import export_simulated_production_form
@@ -672,7 +673,7 @@ elif cur_step == 3:
     if (st.button("生成配方单", key="start_solve", type="primary", disabled=blocked) or direct) and not blocked:
         with st.spinner(f"正在核对库存并求解配方", show_time=True):
             try:
-                report = solve_call(pool, call)
+                report = solve_desktop_order(pool, call)
             except (RuntimeError,ValueError,OSError) as exc:
                 st.error(f"本次求解未完成，可核对条件后重试。{exc}")
                 st.stop()

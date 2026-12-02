@@ -2009,7 +2009,7 @@ def run_optimization_pipeline(
     pool: List[BatchItem],
     req: BlendRequest,
     max_solutions: int = 3,
-    *, solve_budget_seconds: float = DEFAULT_SOLVE_BUDGET_SECONDS,
+    *, solve_budget_seconds: float = DEFAULT_SOLVE_BUDGET_SECONDS, checkpoint=None,
 ) -> OptimizationReport:
     if not math.isfinite(solve_budget_seconds) or not 0 <= solve_budget_seconds <= MAX_SOLVE_BUDGET_SECONDS:
         raise ValueError("solve_budget_seconds 必须在 0 至 120 秒之间。")
@@ -2095,7 +2095,7 @@ def run_optimization_pipeline(
 
     # 勾选的策略独立求解，再用差异化搜索补充备选配方。
     target_k = max(1, min(10, int(max_solutions)))
-    candidate_limit = target_k + min(4, target_k) if target_k > 1 else 1
+    candidate_limit = target_k + min(4, target_k) if target_k > 1 and checkpoint is None else target_k
     requested_modes = list(dict.fromkeys(req.preferred_strategies))
     selected_modes = requested_modes[:target_k]
     preferred_modes = selected_modes or [req.preferred_strategy]
@@ -2111,6 +2111,69 @@ def run_optimization_pipeline(
     solutions_by_signature: Dict[str, RecipeSolution] = {}
     first_strict_status = "TIMEOUT_NO_SOLUTION"
     exhausted_proven = False
+
+    def feasible_report(solutions, exhausted_proven):
+        discovered = len(solutions)
+        solutions = _rank_candidates(solutions, requested_modes or preferred_modes, eligible, req, target_k)
+        _annotate_portfolio_differences(solutions)
+        if discovered == 1 and exhausted_proven and req.max_split_bags == 0:
+            s_comp = "PROVEN_UNIQUE"
+            s_comp_desc = "已穷尽整袋取用组合。在当前禁止拆袋的约束下，仅有一套可行配方。"
+        elif discovered <= target_k and exhausted_proven:
+            s_comp = "BAG_STRUCTURE_EXHAUSTED"
+            s_comp_desc = (
+                f"本次搜索返回 {len(solutions)} 套方案（已穷尽不同整袋/拆袋对象组合；"
+                f"注：若含拆袋或允许溢重，同一拆袋对象下仍可能存在其他称重克数可行解，不代表全局可行域仅此解）。"
+            )
+        elif len(solutions) == target_k:
+            s_comp = f"PORTFOLIO_TOP_{target_k}"
+            s_comp_desc = f"本次找到 {discovered} 套严格可行候选，保留独立策略代表解后按偏好排序展示 {target_k} 套。尚未证明全域前 {target_k} 名。"
+        else:
+            s_comp = "PARTIAL_TIME_LIMITED"
+            s_comp_desc = f"本次搜索找到 {len(solutions)} 套可行方案，尚未证实可行配方总数。"
+
+        any_issuable = any(s.can_issue_order for s in solutions)
+        return OptimizationReport(
+            schema_version=SCHEMA_VERSION,
+            request_id=req_id,
+            inventory_snapshot_hash=snap_hash,
+            pipeline_status="STRICT_FEASIBLE",
+            reason_code="OK_ISSUABLE" if any_issuable else "OK_PENDING_QA_CONFIRMATION",
+            responsible_role="配料审核人" if any_issuable else "QC质检员 & 配料审核人",
+            next_action_guide=(
+                "选定方案 ID 后执行签发前库存快照核对并下发生产指令单。"
+                if any_issuable
+                else "当前方案计算严格可行，但含待复检/未检确认项，请 QC 完成复核确认后再正式签发（当前已拦截自动扣库签发）。"
+            ),
+            search_completeness=s_comp,
+            search_completeness_desc=s_comp_desc,
+            is_strictly_feasible=True,
+            precheck_passed=True,
+            total_pool_count=len(pool),
+            eligible_pool_count=len(eligible),
+            eligible_stock_kg=elig_stock,
+            filtered_reasons=reasons,
+            blocking_errors=[],
+            precheck_warnings=pre_warnings,
+            effective_request=eff_req_dict,
+            effective_field_sources=eff_sources,
+            solutions=solutions,
+            ranking_policy=("客户参数要求 → 客户精度要求 → 原料总成本 → 最少批次" if preferred_modes == ["customer_priority"] else RANKING_POLICY),
+            candidate_count=discovered,
+            conflict_summary=[],
+            relax_suggestions=[],
+            solve_budget_seconds=solve_budget_seconds,
+            total_elapsed_ms=round((time.monotonic() - t_start) * 1000.0, 1),
+            strategy_runs=list(strategy_runs.values()),
+        )
+
+    if checkpoint is not None and preferred_modes == ["customer_priority"] and remaining() > 2:
+        # Secure a verified fallback before attempting successive optimality proofs.
+        _, witness, _, _ = solve_strict_single(eligible, req, strategy_code="feasible_only",
+                                               time_limit=min(3, remaining()/5), sol_id=req_id)
+        if witness is not None:
+            _bind_recipe_id(req_id, witness)
+            checkpoint(feasible_report([witness], False))
 
     attempts = [(mode, True) for mode in preferred_modes]
     # Search alternatives under a user-selected objective as well.
@@ -2178,6 +2241,8 @@ def run_optimization_pipeline(
             if independent:
                 sol.matched_strategies.append(mode)
             solutions.append(sol)
+            if checkpoint is not None:
+                checkpoint(feasible_report(copy.deepcopy(solutions), False))
             solutions_by_signature[sol.bag_signature] = sol
             seen_batch_sets.append(used_idx)
             seen_bag_cuts.append(bag_cut)
@@ -2197,6 +2262,8 @@ def run_optimization_pipeline(
                 sol2.objective_scope = "DIVERSE_CANDIDATE_REGION"
                 _bind_recipe_id(req_id, sol2)
                 solutions.append(sol2)
+                if checkpoint is not None:
+                    checkpoint(feasible_report(copy.deepcopy(solutions), False))
                 solutions_by_signature[sol2.bag_signature] = sol2
                 seen_batch_sets.append(used_idx2)
                 seen_bag_cuts.append(bag_cut2)
@@ -2217,59 +2284,7 @@ def run_optimization_pipeline(
             solutions.append(witness)
 
     if solutions:
-        discovered = len(solutions)
-        solutions = _rank_candidates(solutions, requested_modes or preferred_modes, eligible, req, target_k)
-        _annotate_portfolio_differences(solutions)
-        if discovered == 1 and exhausted_proven and req.max_split_bags == 0:
-            s_comp = "PROVEN_UNIQUE"
-            s_comp_desc = "已穷尽整袋取用组合。在当前禁止拆袋的约束下，仅有一套可行配方。"
-        elif discovered <= target_k and exhausted_proven:
-            s_comp = "BAG_STRUCTURE_EXHAUSTED"
-            s_comp_desc = (
-                f"本次搜索返回 {len(solutions)} 套方案（已穷尽不同整袋/拆袋对象组合；"
-                f"注：若含拆袋或允许溢重，同一拆袋对象下仍可能存在其他称重克数可行解，不代表全局可行域仅此解）。"
-            )
-        elif len(solutions) == target_k:
-            s_comp = f"PORTFOLIO_TOP_{target_k}"
-            s_comp_desc = f"本次找到 {discovered} 套严格可行候选，保留独立策略代表解后按偏好排序展示 {target_k} 套。尚未证明全域前 {target_k} 名。"
-        else:
-            s_comp = "PARTIAL_TIME_LIMITED"
-            s_comp_desc = f"本次搜索找到 {len(solutions)} 套可行方案，尚未证实可行配方总数。"
-
-        any_issuable = any(s.can_issue_order for s in solutions)
-        return OptimizationReport(
-            schema_version=SCHEMA_VERSION,
-            request_id=req_id,
-            inventory_snapshot_hash=snap_hash,
-            pipeline_status="STRICT_FEASIBLE",
-            reason_code="OK_ISSUABLE" if any_issuable else "OK_PENDING_QA_CONFIRMATION",
-            responsible_role="配料审核人" if any_issuable else "QC质检员 & 配料审核人",
-            next_action_guide=(
-                "选定方案 ID 后执行签发前库存快照核对并下发生产指令单。"
-                if any_issuable
-                else "当前方案计算严格可行，但含待复检/未检确认项，请 QC 完成复核确认后再正式签发（当前已拦截自动扣库签发）。"
-            ),
-            search_completeness=s_comp,
-            search_completeness_desc=s_comp_desc,
-            is_strictly_feasible=True,
-            precheck_passed=True,
-            total_pool_count=len(pool),
-            eligible_pool_count=len(eligible),
-            eligible_stock_kg=elig_stock,
-            filtered_reasons=reasons,
-            blocking_errors=[],
-            precheck_warnings=pre_warnings,
-            effective_request=eff_req_dict,
-            effective_field_sources=eff_sources,
-            solutions=solutions,
-            ranking_policy=("客户参数要求 → 客户精度要求 → 原料总成本 → 最少批次" if preferred_modes == ["customer_priority"] else RANKING_POLICY),
-            candidate_count=discovered,
-            conflict_summary=[],
-            relax_suggestions=[],
-            solve_budget_seconds=solve_budget_seconds,
-            total_elapsed_ms=round((time.monotonic() - t_start) * 1000.0, 1),
-            strategy_runs=list(strategy_runs.values()),
-        )
+        return feasible_report(solutions, exhausted_proven)
 
     # 区分限时未知与求解异常（绝不把超时描述成需放宽拆袋或物料无解！）
     if first_strict_status == "TIMEOUT_NO_SOLUTION":

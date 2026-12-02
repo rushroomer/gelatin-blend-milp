@@ -31,6 +31,16 @@ def check_demo(inventory_path: Path) -> None:
         )).run()
         assert not page.exception and page.session_state["wizard_step"] == 2
         assert len(page.session_state["pool"]) == 38
+        import time
+        page.radio(key="order_spec_picker").set_value("220BL").run()
+        started = time.monotonic()
+        page.button(key="solve_order_now").click().run(timeout=60)
+        elapsed = time.monotonic()-started
+        solved = page.session_state["last_report"]
+        assert not page.exception and page.session_state["wizard_step"] == 4
+        assert elapsed < 60 and solved.is_strictly_feasible and 1 <= len(solved.solutions) <= 4
+        assert all(10000 <= s.total_kg <= 10050 and min(s.lot_weights_kg.values()) >= 1000 for s in solved.solutions)
+        print(f"PASS 220BL 10-tonne order to results in {elapsed:.2f}s; {len(solved.solutions)} recipes",flush=True)
         from dataclasses import replace
         from src.demo_examples import DEMO_BATCH, demo_order
         from src.capacity import capacity_conditions

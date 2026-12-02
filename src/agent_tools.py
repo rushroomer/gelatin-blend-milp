@@ -197,7 +197,7 @@ def capacity_call(pool, call):
     return capacity_report(pool, req, runs, minimum, maximum, budget)
 
 
-def solve_call(pool, call):
+def solve_call(pool, call, *, checkpoint=None):
     args = _arguments(
         call,
         SOLVE,
@@ -228,7 +228,7 @@ def solve_call(pool, call):
         pool,
         build_order_request(order, pool),
         max_solutions=limit,
-        solve_budget_seconds=budget,
+        solve_budget_seconds=budget, checkpoint=checkpoint,
     )
 
 
