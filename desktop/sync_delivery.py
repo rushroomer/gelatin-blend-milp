@@ -45,6 +45,15 @@ def sync_delivery(root):
     }
     for name in ("01 从订单到配方.png", "02 配方单示例.png", "03 入选批次与目标.png", "04 模拟生产单.png"):
         contents["04 流程与效果图/" + name] = materials / "流程与效果图" / name
+    version = (root / "VERSION").read_text("ascii").strip()
+    for name in ("MILP智能体接口文档.docx", "明胶配料方法与验证.pptx"):
+        contents["04 流程与效果图/" + name] = root / "docs" / name
+    contents["04 流程与效果图/README.md"] = root / "README_演示指南.md"
+    for rel, source in contents.items():
+        if source.suffix in {".docx", ".pptx"}:
+            with ZipFile(source) as office:
+                if not any(("v" + version).encode() in office.read(n) for n in office.namelist() if n.endswith(".xml")):
+                    raise ValueError(f"文档版本不符 {rel}")
     for source in contents.values():
         if not source.is_file():
             raise FileNotFoundError(source)
@@ -54,6 +63,7 @@ def sync_delivery(root):
         temp = Path(scratch.name)
     try:
         with ZipFile(temp, "w", ZIP_DEFLATED) as z:
+            z.comment = ("v" + version).encode("ascii")
             for rel, source in sorted(contents.items()):
                 stored = source.suffix.lower() in {
                     ".exe",
