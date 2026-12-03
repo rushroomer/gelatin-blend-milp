@@ -183,6 +183,9 @@ BATCH_LIMITS = {
 def _load_spec(spec):
     state = st.session_state
     state["cfg_spec"] = spec
+    for axis in METRICS:
+        state["cfg_"+axis+"_mode"]="手填上下限"
+        state["cfg_use_"+axis]=spec in SPEC_KNOWLEDGE_BASE
     for metric in METRICS:
         for suffix in ("min", "target", "max"):
             field = f"{metric}_{suffix}"
@@ -263,6 +266,7 @@ def _load_example():
     _load_spec(sample["spec"])
     state = st.session_state
     for metric in METRICS:
+        state["cfg_use_"+metric]=any(sample.get(metric+"_"+part) is not None for part in ("min","target","max"))
         for part in ("min", "target", "max"):
             field = f"{metric}_{part}"
             state["cfg_" + field] = sample.get(field)
@@ -312,6 +316,14 @@ def _render_upload(pool: List[BatchItem]) -> None:
             st.download_button("下载库存模板", sample_path.read_bytes(), sample_path.name, on_click="ignore")
         if pool: st.caption("继续使用上一次成功加载的库存及订单要求。")
     if not pool:
+        def open_console_demo():
+            stock=Path(ROOT_DIR)/"演示用半成品库存表.xlsx"
+            raw=stock.read_bytes()
+            state=st.session_state
+            _empty_order()
+            state.update(pool=read_inventory(raw,stock.name),inventory_file_name=stock.name,
+                         inventory_bytes=raw, wizard_step=2, inventory_upload_error=None)
+        st.button("用演示库存打开属性控制台",key="demo_console",type="primary",on_click=open_console_demo)
         st.button("用内置库存生成示例配方", key="quick_example", type="primary", on_click=_load_example)
         if TRIAL_STOCK.is_file() and TRIAL_CALL.is_file():
             st.button("试算历史订单 · 160BL 纯牛皮 10 吨", key="load_historical_order", on_click=_load_historical_order)
@@ -343,34 +355,6 @@ def _number(panel, label, field, *, low, step, fmt=None, placeholder=None):
     st.session_state[key] = st.session_state["cfg_" + field]
     panel.number_input(label, min_value=low, step=step, value=None, format=fmt, key=key,
                        placeholder=placeholder, on_change=_save_field, args=(field, key))
-
-
-def _metric_editor(panel, metric, capacity):
-    state = st.session_state
-    label, unit = METRICS[metric]
-    key = "use_" + metric
-    state[key] = state["cfg_" + key]
-    if not panel.checkbox(f"{label}（{unit}）", key=key, on_change=_save_field, args=(key, key)):
-        return
-    step, fmt = (.01, "%.2f") if metric == "bloom" else (.0001, "%.4f")
-    mode = workbench.state_field(panel, "selectbox", "允许误差", "cfg_"+metric+"_mode",
-                                 options=["手填上下限","目标 ± 百分比","目标 ± 数值"])
-    if mode != "手填上下限":
-        _number(panel, "目标"+label, metric+"_target", low=0., step=step, fmt=fmt)
-        percent = mode == "目标 ± 百分比"
-        _number(panel, "允许误差（%）" if percent else f"允许误差（{unit}）",
-                metric+("_pct" if percent else "_abs"), low=0., step=.1 if percent else step)
-        bounds = _metric_bounds(state, metric)
-        if bounds[0] is not None:
-            panel.caption(f"允许范围 {bounds[0]:g} 至 {bounds[2]:g} {unit}")
-        return
-    cols = panel.columns(2 if capacity else 3)
-    names = [("min", "最低"), ("max", "最高")]
-    if not capacity:
-        names.insert(1, ("target", "目标（可留空）"))
-    for col, (suffix, title) in zip(cols, names):
-        _number(col, title, metric+"_"+suffix, low=0., step=step, fmt=fmt,
-                placeholder="仅看范围" if suffix == "target" else "请填写")
 
 
 def _render_target():
@@ -562,24 +546,27 @@ elif cur_step == 2:
     def switch_task():
         state["task_mode"] = state["mode_picker"]
     st.radio("你想计算什么？", [ORDER_MODE, CAPACITY_MODE], horizontal=True, key="mode_picker", on_change=switch_task)
+    from src.console_view import PRESETS, editor as render_console
+    if not capacity_mode:
+        def load_preset(choice):
+            import copy
+            spec,weight,rules=PRESETS[choice]
+            _empty_order()
+            _load_spec(spec)
+            state.update(cfg_target_weight_kg=weight,cfg_attributes=copy.deepcopy(rules))
+        st.caption("展示订单 · 选择后替换当前订单条件，沿用当前库存")
+        for col,name in zip(st.columns(len(PRESETS)),PRESETS):
+            col.button(name,key="preset_"+name,on_click=load_preset,args=(name,),width="stretch")
     state["order_spec_picker"] = state["cfg_spec"]
-    st.radio("订单规格", [*SPEC_KNOWLEDGE_BASE, CUSTOM_SPEC], horizontal=True, key="order_spec_picker",
+    st.selectbox("订单规格", [*SPEC_KNOWLEDGE_BASE, CUSTOM_SPEC], key="order_spec_picker",
                  on_change=lambda: _load_spec(state["order_spec_picker"]))
-    st.caption("切换规格会重新填入冻力、粘度的目标和范围，可再按订单修改。")
+    profile=history_profile(state["cfg_spec"],state["cfg_target_weight_kg"])
+    reference=f"同规格、同重量有 {profile['n']} 张历史配方。" if profile else ""
+    st.caption("选择规格会更新表内冻力与粘度，其他属性可按本单填写。"+reference)
+    st.subheader("属性控制台")
+    render_console(st,state,_metric_bounds,pool,capacity_mode)
     if capacity_mode:
         render_capacity_limits()
-    else:
-        _render_target()
-        from src.workshop import editor
-        editor(st)
-        st.caption("历史 3,099 张订单中，2,514 张计划投料 10,000 kg。")
-    if not capacity_mode:
-        from src.attributes import editor as attribute_editor
-        with st.expander("属性控制台 · 半成品准入与成品加权",expanded=True):
-            attribute_editor(st,state,_metric_bounds)
-    for panel, metric in zip(st.columns(2), METRICS):
-        _metric_editor(panel, metric, capacity_mode)
-
     problem = cap_problem if capacity_mode else (" ".join(preflight["errors"]) if preflight else None)
     for metric, (label, _) in METRICS.items():
         if state["cfg_use_"+metric] and state["cfg_"+metric+"_mode"]!="手填上下限" and _metric_bounds(state,metric)[0] is None:
@@ -590,6 +577,9 @@ elif cur_step == 2:
                  disabled=bool(problem) or (not capacity_mode and not ready)):
         state["solve_now"] = True
         _go_to_step(3)
+    if not capacity_mode:
+        from src.workshop import editor as workshop_editor
+        workshop_editor(st)
     with st.expander("选材限制与备选配方" if not capacity_mode else "选材限制"):
         st.caption("批数按不同半成品批号计算。投料差比较选中批号里最重和最轻的一批。")
         for col, (field, (label, low)) in zip(st.columns(2) + st.columns(2), BATCH_LIMITS.items()):
@@ -605,8 +595,7 @@ elif cur_step == 2:
             if field == "min_use_kg":
                 col.caption("同一批号分库位领料时合计。填 0 可取消下限。")
         if not capacity_mode:
-            left, right = st.columns(2)
-            _number(left, "最多允许多投（kg）", "weight_overflow_kg", low=0, step=1)
+            right = st
             state["plan_count"] = state["cfg_plan_limit"]
             right.number_input("最多返回几套备选配方", 1, MAX_DEMO_PLANS, key="plan_count",
                                on_change=_save_field, args=("plan_limit", "plan_count"))

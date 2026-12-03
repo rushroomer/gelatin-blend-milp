@@ -81,7 +81,7 @@ def editor(st):
             for k,title in [("wide_bloom_floor","当冻力差超过 100 g 时，理论冻力至少（g）"),("density_gap","入选密度最大差（与库存密度列同单位）"),("low_share","高、低冻力两侧各占最低比例（%，按两侧合计）")]:
                 value=st.number_input(title+("上限" if k in LIMITS else ""),min_value=0.,value=old.get(k),max_value=50. if k=="low_share" else None,placeholder="按订单填写")
                 if value is not None:r[k]=value
-            st.caption("10 吨常规单默认多投 10–25 kg。余量上限可在选材限制中调整；设为 0 可按净量投料。")
+            st.caption("10 吨常规单默认多投 10–25 kg。投料上下限可在属性控制台的订单重量行调整。")
             r["grinding"]=st.number_input("磨粉另加投料（kg）",min_value=0,value=int(old.get("grinding",0)))
             apply,clear=st.columns(2)
             if apply.form_submit_button("应用现场条件"):

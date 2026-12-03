@@ -72,6 +72,9 @@ def build(folder, output, ffmpeg):
     html = Path(__file__).with_name("tutorial.html").read_text(encoding="utf-8")
     version = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
     html = html.replace("{{VERSION}}", version)
+    for i in range(1,4):
+        shot=Path(__file__).resolve().parents[1]/"docs"/"console"/f"console-{i}.png"
+        html=html.replace("{{CONSOLE_"+str(i)+"}}",encoded(shot.read_bytes()))
     payload = json.dumps(
         {"chapters": chapters, "files": files, "groups": groups}, ensure_ascii=False, separators=(",", ":")
     ).replace("<", "\\u003c")

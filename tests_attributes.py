@@ -36,3 +36,11 @@ class AttributeTests(unittest.TestCase):
             self.assertTrue(issues(b,rule))
         self.assertTrue(errors({"odor":{"mix_max":2}}))
         self.assertTrue(errors({"ash":{"mix_min":3,"mix_max":2}}))
+
+    def test_inventory_value_filters(self):
+        b=replace(self.pool[0],salmonella_str="未检出",bacteria_str="<10",odor="无异味")
+        self.assertFalse(issues(b,{"bacteria_str":{"include":["<10"],"max":1000},
+                                   "salmonella_str":{"exclude":["△"]},"odor":{"include":["无异味"]}}))
+        for key,val in (("odor",""),("salmonella_str","未检/待确认"),("salmonella_str","△")):
+            self.assertTrue(issues(replace(b,**{key:val}),{key:{"exclude":["△"]}}))
+        self.assertTrue(errors({"odor":{"include":["A"],"exclude":["A"]}}))

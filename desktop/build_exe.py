@@ -60,6 +60,7 @@ def write_source_archive(destination: Path, inventory_sample: Path) -> None:
                             ("demo_data", "*.xlsx"), ("solver_wheels", "*.whl")):
         files.extend(sorted((PROJECT / folder).glob(pattern)))
     files.extend([PROJECT / "docs" / n for n in ("MILP智能体接口文档.docx", "明胶配料方法与验证.pptx")])
+    files.extend((PROJECT / "docs" / "console").glob("*.png"))
     files.extend([DESKTOP / "record_tutorial.cjs", DESKTOP / "tutorial.html"])
     files.extend(sorted(p for p in (PROJECT / "web").glob("*") if p.is_file()))
     files.extend(sorted((PROJECT / "演示交付" / "流程与效果图").glob("*.png")))

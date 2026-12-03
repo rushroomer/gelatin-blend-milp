@@ -9,6 +9,18 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 
+def edit_console(page, label, cells):
+    grid = page.data_editor[0]
+    index = grid.value.index[grid.value["属性"] == label][0]
+    widgets = page._tree.get_widget_states()
+    msg = next((w for w in widgets.widgets if w.id == grid.proto.id), None)
+    if msg is None:
+        msg = widgets.widgets.add(id=grid.proto.id)
+    msg.string_value = json.dumps({"edited_rows":{str(index):cells}, "added_rows":[], "deleted_rows":[]})
+    page._run(widgets)
+    assert not page.exception, [e.message for e in page.exception]
+
+
 def check_demo(inventory_path: Path) -> None:
     from io import BytesIO
 
@@ -32,7 +44,7 @@ def check_demo(inventory_path: Path) -> None:
         assert not page.exception and page.session_state["wizard_step"] == 2
         assert len(page.session_state["pool"]) == 38
         import time
-        page.radio(key="order_spec_picker").set_value("220BL").run()
+        page.selectbox(key="order_spec_picker").set_value("220BL").run()
         started = time.monotonic()
         page.button(key="solve_order_now").click().run(timeout=60)
         elapsed = time.monotonic()-started
@@ -69,21 +81,21 @@ def check_demo(inventory_path: Path) -> None:
         assert page.session_state["wizard_step"] == 2
         from src.data_loader import SPEC_KNOWLEDGE_BASE
         for metric in ("bloom", "visc"):
-            assert page.checkbox(key="use_"+metric).value
+            assert page.session_state["cfg_use_"+metric]
         assert not any(w.key == "option_category" for w in page.radio)
-        page.number_input(key="number_target_weight_kg").set_value(1000).run()
+        edit_console(page, "订单重量", {"成品最低": 1000, "成品最高": 1025})
         page.number_input(key="number_max_weight_spread_kg").set_value(120).run()
         for spec in (*SPEC_KNOWLEDGE_BASE, "220BL"):
-            page.radio(key="order_spec_picker").set_value(spec).run()
+            page.selectbox(key="order_spec_picker").set_value(spec).run()
             for metric in ("bloom", "visc"):
                 for suffix in ("min","target","max"):
                     field = metric+"_"+suffix
-                    assert page.number_input(key="number_"+field).value == SPEC_KNOWLEDGE_BASE[spec][field]
-            assert page.number_input(key="number_target_weight_kg").value == 1000
+                    assert page.session_state["cfg_"+field] == SPEC_KNOWLEDGE_BASE[spec][field]
+            assert page.session_state["cfg_target_weight_kg"] == 1000
             assert page.number_input(key="number_max_weight_spread_kg").value == 120
-        page.number_input(key="number_bloom_target").set_value(235.).run()
-        page.number_input(key="number_visc_target").set_value(2.81).run()
-        page.radio(key="order_spec_picker").set_value("240BL").run()
+        edit_console(page,"冻力",{"目标":235.})
+        edit_console(page,"粘度",{"目标":2.81})
+        page.selectbox(key="order_spec_picker").set_value("240BL").run()
         page.button(key="review_conditions").click().run()
         args = json.loads(page.json[0].value)["arguments"]
         order = args["order"]
@@ -95,16 +107,16 @@ def check_demo(inventory_path: Path) -> None:
         assert order["spec"] == "240BL" and order["max_weight_spread_kg"] == 120
         print("PASS all spec switches refresh both metrics and preserve batch limits; wire values verified",flush=True)
         page.button(key="jump_step_2").click().run()
-        page.checkbox(key="use_visc").uncheck().run()
-        page.number_input(key="number_bloom_target").set_value(None).run()
+        edit_console(page,"粘度",{"成品最低":None,"成品最高":None,"目标":None})
+        edit_console(page,"冻力",{"目标":None})
         page.button(key="review_conditions").click().run()
         order = json.loads(page.json[0].value)["arguments"]["order"]
         assert "bloom_target" not in order and not any(k.startswith("visc") for k in order)
         page.button(key="jump_step_2").click().run()
         page.button(key="clear_requirements").click().run()
-        assert all(page.checkbox(key="use_"+q).value for q in ("bloom","visc"))
+        assert all(page.session_state["cfg_use_"+q] for q in ("bloom","visc"))
         assert page.number_input(key="number_max_weight_spread_kg").value is None
-        page.number_input(key="number_target_weight_kg").set_value(1000).run()
+        edit_console(page, "订单重量", {"成品最低": 1000, "成品最高": 1025})
         page.button(key="solve_order_now").click().run()
         report = page.session_state["last_report"]
         assert not page.exception and page.session_state["wizard_step"] == 4 and report.is_strictly_feasible
@@ -131,9 +143,9 @@ def check_demo(inventory_path: Path) -> None:
         print("PASS selected recipe balances reimport into the same inventory schema",flush=True)
         print("PASS default 1,000 kg recipe, Excel and JSON have only Bloom and viscosity",flush=True)
         page.button(key="edit_conditions").click().run()
-        page.checkbox(key="use_bloom").uncheck().run()
-        page.checkbox(key="use_visc").uncheck().run()
-        page.number_input(key="number_weight_overflow_kg").set_value(0).run()
+        edit_console(page,"冻力",{"成品最低":None,"成品最高":None,"目标":None})
+        edit_console(page,"粘度",{"成品最低":None,"成品最高":None,"目标":None})
+        edit_console(page,"订单重量",{"成品最高":1000})
         for field, value in (("min_batches",2),("max_batches",2),("max_weight_spread_kg",0)):
             page.number_input(key="number_"+field).set_value(value).run()
         page.button(key="solve_order_now").click().run()
@@ -154,17 +166,17 @@ def check_demo(inventory_path: Path) -> None:
         upload_stock("误传.csv","备注\n没有库存列".encode("utf-8-sig"))
         assert len(user.session_state["pool"])==2 and user.session_state["inventory_file_name"]=="甲库存.csv"
         user.button(key="open_conditions").click().run()
-        user.number_input(key="number_target_weight_kg").set_value(2001).run()
+        edit_console(user, "订单重量", {"成品最低": 2001, "成品最高": 2026})
         assert user.button(key="solve_order_now").proto.disabled
         user.button(key="review_conditions").click().run()
         assert user.button(key="start_solve").proto.disabled
         user.button(key="jump_step_2").click().run()
         assert not any(w.key == "wb_product_use" for w in user.radio)
         assert not any(w.key == "brief_confirmed" for w in user.checkbox)
-        user.radio(key="order_spec_picker").set_value("客户自定").run()
-        user.number_input(key="number_target_weight_kg").set_value(1000).run()
-        user.number_input(key="number_bloom_min").set_value(220.).run()
-        user.number_input(key="number_visc_min").set_value(2.8).run()
+        user.selectbox(key="order_spec_picker").set_value("客户自定").run()
+        edit_console(user, "订单重量", {"成品最低": 1000, "成品最高": 1025})
+        edit_console(user,"冻力",{"成品最低":220.})
+        edit_console(user,"粘度",{"成品最低":2.8})
         user.text_area(key="patch_draft").set_value("只使用牛皮，返回2套方案").run()
         user.button(key="parse_requirements").click().run()
         user.button(key="solve_order_now").click().run()
@@ -176,7 +188,7 @@ def check_demo(inventory_path: Path) -> None:
         upload_stock("乙库存.csv",csv_a.replace(b"225",b"200"))
         assert user.session_state["wizard_step"] == 2 and user.session_state["cfg_target_weight_kg"]==1000
         assert user.button(key="solve_order_now").proto.disabled and not any("上次配方" in e.label for e in user.expander)
-        user.number_input(key="number_bloom_min").set_value(190.).run()
+        edit_console(user,"冻力",{"成品最低":190.})
         assert not user.button(key="solve_order_now").proto.disabled
         user.button(key="delete_patch_0").click().run()
         assert len(user.session_state["cfg_patches"])==1

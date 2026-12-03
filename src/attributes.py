@@ -14,10 +14,32 @@ PATHOGENS={"ecoli_str":"大肠埃希菌","salmonella_str":"沙门氏菌"}
 SIDES=("单批最低","单批最高","成品最低","成品最高")
 FIELDS=("lot_min","lot_max","mix_min","mix_max")
 
+def measured_categories(pool, key):
+    return {str(getattr(batch,key,"") or "").strip() for batch in pool} - {"", "未检/待确认"}
+
+
+def category_error(key, rule):
+    allowed={"include","exclude"} | ({"max"} if key in COUNTS else set())
+    if not rule or set(rule)-allowed:
+        return "准入条件字段无效"
+    for field in ("include","exclude"):
+        values=rule.get(field,[])
+        if not isinstance(values,list) or any(not isinstance(v,str) or not v.strip() for v in values):
+            return "准入选项须为检验值列表"
+    if set(rule.get("include",[])) & set(rule.get("exclude",[])):
+        return "同一检验值不能同时选入和排除"
+    maximum=rule.get("max",0)
+    if type(maximum) not in (int,float) or not math.isfinite(maximum) or maximum<0:
+        return "菌数上限无效"
+
+
 def errors(rules):
     if not isinstance(rules,dict):return ["属性条件格式错误"]
     for key,rule in rules.items():
-        if key=="odor":
+        if key in ({"odor"} | set(COUNTS) | set(PATHOGENS)) and isinstance(rule,dict):
+            error=category_error(key,rule)
+            if error:return [error]
+        elif key=="odor":
             if not isinstance(rule,str) or not rule.strip():return ["气味需填写允许值"]
         elif key in PATHOGENS:
             if rule is not True:return ["致病菌条件无效"]
@@ -43,6 +65,13 @@ def issues(b,rules):
                 reasons.append((name+"缺少实测值",b.batch_id))
             elif not rule.get("lot_min",-math.inf)<=val<=rule.get("lot_max",math.inf):
                 reasons.append((name+"超出单批准入范围",b.batch_id))
+        elif isinstance(rule,dict):
+            reading=str(val or "").strip()
+            if (not reading or reading=="未检/待确认" or
+                rule.get("include") and reading not in rule["include"] or reading in rule.get("exclude",[]) or
+                "max" in rule and (not any(c.isdigit() for c in reading) or _parse_micro_bound(reading,rule["max"])[0]!="OK")):
+                label=({"odor":"气味"} | COUNTS | PATHOGENS)[key]
+                reasons.append((label+"不符合准入条件",b.batch_id))
         elif key in COUNTS:
             if not any(c.isdigit() for c in str(val)) or _parse_micro_bound(str(val),rule)[0]!="OK":
                 reasons.append((COUNTS[key]+"超限或缺测",b.batch_id))
@@ -60,61 +89,6 @@ def constrain(model,candidates,weights,rules):
                 terms={x:getattr(batch,key)-rule[side] for x,batch in zip(weights,candidates)}
                 model.add_constr(terms,**({"lb":0.} if side=="mix_min" else {"ub":0.}))
 
-def editor(st,state,bounds):
-    import pandas as pd
-    rules=dict(state.get("cfg_attributes") or {})
-    legacy=state.get("cfg_workshop",{})
-    for k in ("moisture","chromium","peroxide","so2"):
-        if k in legacy:rules.setdefault(k,{"lot_max":legacy[k]})
-    if "bacteria" in legacy:rules.setdefault("bacteria_str",legacy["bacteria"])
-    if legacy.get("pathogens"):rules.update(dict.fromkeys(PATHOGENS,True))
-    rows=[]
-    for key,(label,unit) in NUMBERS.items():
-        row={"属性":label,"单位":unit}
-        values=dict(rules.get(key,{}))
-        if key in ("bloom","viscosity"):
-            axis="bloom" if key=="bloom" else "visc"
-            if state["cfg_use_"+axis]:
-                lo,_,hi=bounds(state,axis)
-                values.update(mix_min=lo,mix_max=hi)
-        row.update({s:values.get(k) for s,k in zip(SIDES,FIELDS)})
-        rows.append(row)
-    frame=pd.DataFrame(rows).astype({s:"float64" for s in SIDES})
-    st.caption("单批列筛选每个批号，成品列按实际投料重量加权。可只填一侧，也可同时填写两种范围。启用的属性需要实测值。")
-    with st.form("attribute_control"):
-        edited=st.data_editor(frame,hide_index=True,disabled=["属性","单位"],width="stretch",
-            column_config={s:st.column_config.NumberColumn(s,min_value=0.,format="%.6g") for s in SIDES})
-        result={}
-        for key,(_,row) in zip(NUMBERS,edited.iterrows()):
-            limits={k:float(row[s]) for s,k in zip(SIDES,FIELDS) if pd.notna(row[s])}
-            if limits:result[key]=limits
-        with st.expander("气味和微生物 · 只做单批准入"):
-            odor=st.text_input("允许的气味检验结果（匹配库存「气味」列）",value=rules.get("odor","")).strip()
-            if odor:result["odor"]=odor
-            for k,label in COUNTS.items():
-                v=st.number_input(label+"上限（CFU/g）",min_value=0.,value=rules.get(k),placeholder="不限")
-                if v is not None:result[k]=v
-            for k,label in PATHOGENS.items():
-                if st.checkbox(label+"须未检出",value=rules.get(k,False)):result[k]=True
-        if st.form_submit_button("应用属性范围"):
-            problems=errors(result)
-            if problems:st.error("；".join(problems));return
-            for key,axis in (("bloom","bloom"),("viscosity","visc")):
-                lim=result.get(key,{})
-                lo,hi=lim.pop("mix_min",None),lim.pop("mix_max",None)
-                old=bounds(state,axis)
-                if (lo,hi)!=(old[0],old[2]) or not state["cfg_use_"+axis]:
-                    state["cfg_"+axis+"_mode"]="手填上下限"
-                    state["cfg_"+axis+"_min"],state["cfg_"+axis+"_max"]=lo,hi
-                    state["cfg_use_"+axis]=lo is not None or hi is not None
-                    if old[1] is not None and not (lo or 0)<=old[1]<=(hi if hi is not None else math.inf):
-                        state["cfg_"+axis+"_target"]=None
-                if not lim:result.pop(key,None)
-            state["cfg_attributes"]=result
-            state["cfg_workshop"]={k:v for k,v in state.get("cfg_workshop",{}).items() if k not in ("moisture","chromium","so2","peroxide","bacteria","pathogens")}
-            st.rerun()
-
-
 def summary_rows(rules):
     rows=[]
     for key,rule in rules.items():
@@ -124,6 +98,12 @@ def summary_rows(rules):
             row.update({label:rule.get(field) for field,label in zip(FIELDS,SIDES)})
         else:
             label=({"odor":"气味"} | COUNTS | PATHOGENS)[key]
-            row={"属性":label,"准入要求":"未检出" if key in PATHOGENS else str(rule)}
+            if isinstance(rule,dict):
+                parts=[title+" "+ "、".join(rule[k]) for k,title in (("include","仅选择"),("exclude","排除")) if rule.get(k)]
+                if "max" in rule:parts.append(f"上限 {rule['max']:g} CFU/g")
+                desc="；".join(parts)
+            else:
+                desc="未检出" if key in PATHOGENS else str(rule)
+            row={"属性":label,"准入要求":desc}
         rows.append(row)
     return rows
