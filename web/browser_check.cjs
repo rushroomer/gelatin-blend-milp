@@ -41,6 +41,7 @@ async function check(html, pictures) {
     await page.locator("#bloomMode").selectOption("pct");
     await page.locator("#bloomErr").fill("2");
     assert.equal(await page.locator("#bloom0").inputValue(),"225.4");
+    await page.locator("#more summary").click();
     await page.locator("#kg").fill("900");
     await page.locator("#style").selectOption("lean");
     await page.locator("#production summary").click();
@@ -53,7 +54,6 @@ async function check(html, pictures) {
     await page.locator("#bloomMode").selectOption("range");
     await page.locator("#stock").selectOption("A");
     await page.locator("#kg").fill("1200");
-    await page.locator("#more summary").click();
     await page.locator("#overflow").fill("50");
     await page.locator("#minMode").selectOption("kg");
     await page.locator("#minKg").fill("500");
