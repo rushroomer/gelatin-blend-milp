@@ -139,6 +139,11 @@ def main() -> None:
             "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
             f"/out:{exe}", f"/resource:{payload},factory-demo.zip", str(DESKTOP / "Launcher.cs"), str(version),
         ], check=True)
+        if "--exe-only" in sys.argv:
+            target = PROJECT.parent / "交付文件" / "现场配料工作台.exe"
+            shutil.copyfile(exe,target.with_suffix(".tmp"))
+            target.with_suffix(".tmp").replace(target)
+            return
         workbook_path = PROJECT / "演示用半成品库存表.xlsx"
         workbook = load_workbook(workbook_path, read_only=True)
         try:

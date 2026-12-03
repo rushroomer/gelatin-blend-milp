@@ -222,7 +222,7 @@ def _empty_order():
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
                             cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
-                            cfg_weight_overflow_kg=50, capacity_result=None, solve_now=False,
+                            cfg_workshop={"single_source":True,"fifo":True,"bloom_gap":100.,"visc_gap":3.}, cfg_weight_overflow_kg=25, capacity_result=None, solve_now=False,
                             last_report=None, last_req_sig=None, selected_sol_id=None)
 
 
@@ -258,6 +258,7 @@ def _load_example():
     stock = (data_dir / "example_inventory.csv").read_bytes()
     sample = json.loads((data_dir / "example_order.json").read_text(encoding="utf-8"))["order"]
     _empty_order()
+    st.session_state["cfg_workshop"]={}
     _load_spec(sample["spec"])
     state = st.session_state
     for metric in METRICS:
@@ -277,6 +278,7 @@ def _load_historical_order():
         return
     order = args["order"]
     _empty_order()
+    st.session_state["cfg_workshop"]={}
     _load_spec(order["spec"])
     state = st.session_state
     for field in ("target_weight_kg", "weight_overflow_kg", "min_use_kg",
@@ -420,6 +422,10 @@ def _order_fields(capacity):
         kg = Decimal(str(state["cfg_target_weight_kg"] or 0))
         pct = Decimal(str(state["cfg_min_pct"] or 0))
         values["min_use_kg"] = int((kg*pct/100).to_integral_value(rounding=ROUND_CEILING))
+    if not capacity and state.get("cfg_workshop"):
+        values["workshop"]=dict(state["cfg_workshop"])
+        values["target_weight_kg"]=(values["target_weight_kg"] or 0)+int(values["workshop"].get("grinding",0))
+        if not history_profile(values["spec"],values["target_weight_kg"]): values["use_history_preference"]=False
     return values
 
 
@@ -560,6 +566,8 @@ elif cur_step == 2:
         render_capacity_limits()
     else:
         _render_target()
+        from src.workshop import editor
+        editor(st)
         st.caption("历史 3,099 张订单中，2,514 张计划投料 10,000 kg。")
     for panel, metric in zip(st.columns(2), METRICS):
         _metric_editor(panel, metric, capacity_mode)
@@ -630,7 +638,8 @@ elif cur_step == 3:
         st.stop()
     st.subheader("核对本单条件")
     weight_high = req.target_weight_kg + req.weight_overflow_kg
-    metrics = [("投料范围", f"{req.target_weight_kg:,}–{weight_high:,} kg" if req.weight_overflow_kg else f"{req.target_weight_kg:,} kg")]
+    weight_low = req.target_weight_kg + (10 if req.workshop and req.target_weight_kg-req.workshop.get("grinding",0)==10000 and req.weight_overflow_kg>=10 else 0)
+    metrics = [("投料范围", f"{weight_low:,}–{weight_high:,} kg" if req.weight_overflow_kg else f"{req.target_weight_kg:,} kg")]
     for m,(name,unit) in METRICS.items():
         if m not in req.disabled_quality:
             parts = [f"{sign}{live_order[m+'_'+side]:g}" for side,sign in (("min","≥"),("target","目标 "),("max","≤")) if m+"_"+side in live_order]
@@ -712,8 +721,11 @@ else:
         render_capacity_result(cap_call, saved_capacity[1])
         st.stop()
     report = st.session_state["last_report"]
-    if report.is_strictly_feasible and report.solutions and not st.session_state.get("multi_plan_excel_bytes"):
-        data = export_multi_plan_excel(req, pool, report, max_sheets=MAX_DEMO_PLANS)
+    trial_only = bool(req.workshop and not req.workshop.get("single_source",True))
+    production_plans = [] if trial_only else [s for s in report.solutions if len({i.source for i in s.items})==1]
+
+    if production_plans and report.is_strictly_feasible and not st.session_state.get("multi_plan_excel_bytes"):
+        data = export_multi_plan_excel(req, pool, replace(report,solutions=production_plans), max_sheets=MAX_DEMO_PLANS)
         st.session_state["multi_plan_excel_bytes"] = data
         st.session_state["demo_output_saved"] = False
         tmp_path = None
@@ -779,6 +791,9 @@ else:
 
     # 诊断报告与可行方案使用不同的展示区域。
     if not report.is_strictly_feasible or not report.solutions:
+        if req.workshop:
+            st.info("本单未生成生产配方。保留订单条件，待新批次入库后重算。")
+            st.stop()
         diag_excel = export_multi_plan_excel(req, pool, report, output_path=None, max_sheets=1)
         c_d1, c_d2 = st.columns([1.4, 2.0])
         with c_d1:
@@ -815,6 +830,13 @@ else:
             st.caption("每行取一次实际求解的首选方案，成本按已知单价计算。")
     st.subheader("配方单")
     st.dataframe(ingredient_rows(req, sol_active), hide_index=True, width="stretch")
+    if req.workshop:
+        st.caption(f"加权库龄 {sol_active.avg_age_days:g} 天（以本库存最新检验日为基准） · 超出计划投料 {sol_active.total_kg-req.target_weight_kg:,} kg · 磨粉补量 {req.workshop.get('grinding',0):,} kg")
+    if trial_only or len({i.source for i in sol_active.items})>1:
+        st.warning("小样试混单：以上为称量比例与理论值，需实测冻力和粘度。")
+        from src.workshop import trial_record
+        trial_record(st,sol_active,snapshot,req.spec)
+        st.stop()
     if sol_active.qa_checks:
         st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")
     if top_sol.solve_status == "FEASIBLE_TIME_LIMIT" or top_sol.strategy_code == "feasible_only":

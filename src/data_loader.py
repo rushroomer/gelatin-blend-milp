@@ -202,6 +202,7 @@ class BatchItem:
     unresolved_safety_readings: Dict[str, str] = field(default_factory=dict)
 
     expiry_date: str = ""
+    density: Optional[float] = None
     rotation_date_missing: bool = False
 
     @property
@@ -277,6 +278,7 @@ class BlendRequest:
     preferred_strategies: List[str] = field(default_factory=list)
 
     product_brief: Dict[str, Any] = field(default_factory=dict)
+    workshop: Dict[str, Any] = field(default_factory=dict)
     style_profile: Dict[str, Any] = field(default_factory=dict)
     precision_targets: List[str] = field(default_factory=list)
     use_history_preference: bool = False
@@ -316,6 +318,7 @@ class BlendRequest:
                     d.pop(name)
         else:
             d.pop("recipe_only")
+        if not d["workshop"]: d.pop("workshop")
         if not d["product_brief"]:
             d.pop("product_brief")
         if not d["style_profile"]:
@@ -334,6 +337,7 @@ ALLOWED_REQUEST_FIELDS = set(BlendRequest.__dataclass_fields__.keys()) - INTERNA
 def compute_inventory_snapshot_hash(pool: List[BatchItem]) -> str:
     payload = [asdict(batch) for batch in pool]
     for record in payload:
+        if record["density"] is None: record.pop("density")
         if not record["rotation_date_missing"]:
             record.pop("rotation_date_missing")
         if not record["expiry_date"]:
@@ -592,7 +596,8 @@ def parse_inventory_dataframe(
     c_bloom = find_col(["冻力", "Bloom"], 8)
     c_visc = find_col(["勃氏粘度", "粘度mPa"], 10)
     c_vdrop = find_col(["粘度下降"], 12)
-    c_moist = find_col(["水份", "水分"], 14)
+    c_density = find_col(["密度"])
+    c_moist = find_col(["水份", "水分", "干燥失重"], 14)
     c_ph = find_col(["PH", "pH"], 15)
     c_cond = find_col(["电导率"], 16)
     c_iph = find_col(["等电点", "IpH", "IPH"], 17)
@@ -698,6 +703,7 @@ def parse_inventory_dataframe(
             "bloom": bloom,
             "viscosity": visc,
             "viscosity_drop": _to_float(row.iloc[c_vdrop]) if c_vdrop is not None else None,
+            "density": _to_float(row.iloc[c_density]) if c_density is not None else None,
             "moisture": _to_float(row.iloc[c_moist]) if c_moist is not None else None,
             "ph": _to_float(row.iloc[c_ph]) if c_ph is not None else None,
             "color": _to_float(row.iloc[c_color]) if c_color is not None else None,
@@ -784,7 +790,7 @@ def parse_inventory_dataframe(
             bags_raw=r["bags_raw"],
             stock_kg=r["stock_kg"],
             orig_weight_kg=r["orig_weight_kg"],
-            test_date=r["test_date"],
+            density=r["density"], test_date=r["test_date"],
             age_days=age,
             bloom=float(r["bloom"]),
             viscosity=float(r["viscosity"]),

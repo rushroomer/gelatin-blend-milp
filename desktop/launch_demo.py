@@ -39,7 +39,8 @@ def check_demo(inventory_path: Path) -> None:
         solved = page.session_state["last_report"]
         assert not page.exception and page.session_state["wizard_step"] == 4
         assert elapsed < 60 and solved.is_strictly_feasible and 1 <= len(solved.solutions) <= 4
-        assert all(10000 <= s.total_kg <= 10050 and min(s.lot_weights_kg.values()) >= 1000 for s in solved.solutions)
+        assert all(len({i.source for i in s.items})==1 for s in solved.solutions)
+        assert all(10000 <= s.total_kg <= 10025 and min(s.lot_weights_kg.values()) >= 1000 for s in solved.solutions)
         print(f"PASS 220BL 10-tonne order to results in {elapsed:.2f}s; {len(solved.solutions)} recipes",flush=True)
         from dataclasses import replace
         from src.demo_examples import DEMO_BATCH, demo_order
@@ -88,7 +89,7 @@ def check_demo(inventory_path: Path) -> None:
         order = args["order"]
         for field in ("bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"):
             assert order[field] == SPEC_KNOWLEDGE_BASE["240BL"][field]
-        assert set(order) == {"recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
+        assert set(order) == {"workshop","recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
                               "min_use_kg","max_weight_spread_kg","bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"}
         assert order["min_use_kg"] == 100
         assert order["spec"] == "240BL" and order["max_weight_spread_kg"] == 120

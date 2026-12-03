@@ -32,6 +32,7 @@ BRIEF_SCHEMA = {
 }
 TEMPLATE_SCHEMA = "gelatin.product-requirements.v1"
 TRANSFER_FIELDS = {
+    "workshop",
     "spec",
     "use_history_preference",
     "target_weight_kg",
@@ -232,6 +233,8 @@ def read_template(obj):
             raise ValueError("订单重量和批数须大于零。")
     if any(order.get(k, 0) < 0 for k in ("min_use_kg", "weight_overflow_kg")):
         raise ValueError("起配量和超投量须为非负数。")
+    from .workshop import errors
+    if errors(order.get("workshop",{})): raise ValueError("现场配料条件无效")
     if brief_errors(order.get("product_brief", {})):
         raise ValueError("订单补充条件无效。")
     if (

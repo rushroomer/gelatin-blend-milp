@@ -303,7 +303,11 @@ function display() {
   }
   el("total").textContent = fmt(plan.total) + " kg";
   chart(order, plan, chosen);
-  updateForm();
+  if(new Set(chosen.map(lot=>lot.source)).size>1){
+    el("production").hidden=true;
+    el("formPreview").srcdoc="";
+    el("status").textContent+=" · 跨工艺小样试混，需实测";
+  } else updateForm();
 }
 function updateForm(){
   const {order,plan,chosen}=current;

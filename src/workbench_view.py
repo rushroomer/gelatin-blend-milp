@@ -157,7 +157,9 @@ def transfer_ui(order_fields, reset, load_spec):
             ):
                 if k in order:
                     s["cfg_" + k] = order[k]
+            s["cfg_target_weight_kg"]-=int(order.get("workshop",{}).get("grinding",0))
             s.update(
+                cfg_workshop=order.get("workshop",{}),
                 cfg_brief={k: v for k, v in order.get("product_brief", {}).items() if k != "confirmed"},
                 cfg_style=order.get("style_profile", {}),
                 cfg_sources=order.get("allowed_sources", []),
@@ -188,6 +190,7 @@ def render_preflight(result):
 
 def comparison_row(req, sol, label):
     row = {"方案": label, "批数": sol.batch_count, "投料 (kg)": sol.total_kg}
+    if req.workshop: row["加权库龄（天）"] = sol.avg_age_days
     if all(i.unit_cost_per_kg is not None for i in sol.items):
         row["原料成本 (元)"] = round(sum(i.used_kg * i.unit_cost_per_kg for i in sol.items), 2)
     for q in sol.qa_checks:

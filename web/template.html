@@ -21,7 +21,7 @@
     <main>
       <div class="intro">
         <h1>按订单配料</h1>
-        <p>修改订单或库存，下方配方随即更新。</p>
+        <p>本页使用教学库存，以 100 kg 为步长试算。单批质检、公斤级余量和小样实测请使用现场配料工作台。</p>
       </div>
       <div class="layout">
         <section class="panel order" aria-labelledby="order-title">
@@ -42,7 +42,7 @@
           <details id="more">
             <summary>投料条件</summary>
             <div class="inner">
-              <label>最多允许多投（kg）<input id="overflow" type="number" min="0" value="50"></label>
+              <label>最多允许多投（kg）<input id="overflow" type="number" min="0" value="25"></label>
               <label>单批最低投料方式<select id="minMode"><option value="pct">订单重量百分比</option><option value="kg">固定重量</option></select></label>
               <label>订单重量百分比<input id="minPct" type="number" value="10" min="0" max="100"></label>
               <label for="minKg">每批最低投料 <small>kg</small></label

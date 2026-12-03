@@ -17,5 +17,11 @@ try {
         Move-Item -LiteralPath $from -Destination $to -Force
         if ((Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash -ne $expected) { throw "文件核对失败 $name" }
     }
+    $currentExe = Join-Path $deliveryDir '项目方演示包/02 明胶配方演示.exe'
+    $publicExe = Join-Path $deliveryDir '现场配料工作台.exe'
+    if (!(Test-Path -LiteralPath $publicExe) -or (Get-FileHash -LiteralPath $currentExe).Hash -ne (Get-FileHash -LiteralPath $publicExe).Hash) {
+        Copy-Item -LiteralPath $currentExe -Destination ($publicExe + '.tmp') -Force
+        Move-Item -LiteralPath ($publicExe + '.tmp') -Destination $publicExe -Force
+    }
     Write-Host '已更新交付文件中的程序、文件夹和三个压缩包。'
 } finally { Pop-Location }

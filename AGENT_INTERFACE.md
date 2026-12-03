@@ -1,6 +1,6 @@
 # 配料工具调用约定 v1
 
-适用演示版本 v2026.12.02.4
+适用演示版本 v2026.12.03.1
 
 前驱将定量订单交给 blend_solve_v1，将按区间询问最大产量的请求交给 blend_capacity_v1。后驱使用 blend_select_v1。桌面工作台与调用方共享 src/agent_tools.py 及求解器响应模型。此项目提供本地 Python 和 JSON 文件适配器。服务端需要把有权限的库存和当次报告传给适配器；下面示例中的文件路径由运行工具的应用控制。
 
@@ -156,3 +156,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 ### 历史参考
 
 同规格、同计划重量且至少 30 单、跨两个年份时可匹配 history_reference。use_history_preference=false 可单独关闭历史平局偏好。前驱显式选 historical_recipe 时可以单独比较历史习惯。历史统计 n 和 years 描述样本；batches、spread、overflow 依次记录各自 P25、中位数、P75。匿名汇总可用 learn_history.py 从原表重建。
+
+## 现场配料
+
+订单可传入 `workshop`。例如 `{"single_source":true,"fifo":true,"bloom_gap":100,"visc_gap":3,"moisture":12,"grinding":100}`。调用方的 target_weight_kg 须包含磨粉补量。跨工艺小样的 disposition_status 为 TRIAL_ONLY，不可签发。

@@ -301,7 +301,9 @@ def _order_properties():
     for f in fields(defaults):
         if f.name not in ALLOWED_REQUEST_FIELDS:
             continue
-        if f.name == "product_brief":
+        if f.name == "workshop":
+            properties[f.name] = {"type":"object"}
+        elif f.name == "product_brief":
             properties[f.name] = BRIEF_SCHEMA
         elif f.name == "style_profile":
             properties[f.name] = PROFILE_SCHEMA

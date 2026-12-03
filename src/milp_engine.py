@@ -22,6 +22,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import workshop
 import highspy
 import numpy as np
 
@@ -529,7 +530,7 @@ class _HighsBuilder:
 # 3. 阶段 0 & 1：输入白名单校验 + 库存重复防重 + L0 准入审查
 # ============================================================================
 def validate_request_inputs(req: BlendRequest) -> List[str]:
-    errs: List[str] = list(req.parse_errors)
+    errs: List[str] = list(req.parse_errors) + workshop.errors(req.workshop)
     defaults = BlendRequest()
 
     for fname in req.__dataclass_fields__:
@@ -752,11 +753,11 @@ def filter_and_precheck(
             reasons["排除名单黑名单"] += 1
             continue
 
-        l0_issues = _check_single_batch_l0(b, req)
+        l0_issues = _check_single_batch_l0(b, req) + workshop.issues(b,req.workshop)
         if l0_issues:
             for r_key, msg in l0_issues:
                 reasons[r_key] = reasons.get(r_key, 0) + 1
-                if r_key in confirmed_safety_issues:
+                if r_key in confirmed_safety_issues or r_key.startswith("单批") and req.workshop:
                     failed_lots[b.batch_id] = f"{r_key}（{msg}）"
             if b.batch_id in lock_set:
                 detail_str = "；".join(f"{rk}({msg})" for rk, msg in l0_issues)
@@ -1015,6 +1016,7 @@ def _construct_milp_context(
         mb.add_constr(x_terms, lb=0.0, ub=0.0)
         mb.add_constr({xi: 1.0, yi: -float(b.stock_kg)}, ub=0.0)
 
+    workshop.constrain(mb,cand,x_vars,y_vars,req)
     add_source_isolation(mb, cand, y_vars, req.style_profile.get("incompatible_sources", []))
     lot_y_vars, lot_x_vars = [], []
     for bid, indices in by_lot.items():
@@ -1474,6 +1476,11 @@ def _extract_solution(
     else:
         disp_code, disp_label = "COMPUTED_PENDING_QA_REVIEW", "计算可行 · 待人工复核(禁直接扣库签发)"
 
+    if (req.workshop and not req.workshop.get("single_source",True)) or (req.recipe_only and len({i.source for i in details})>1):
+        can_issue=False
+        disp_code,disp_label="TRIAL_ONLY","仅供小样试混"
+        block_reasons.append("需实测跨工艺混配结果")
+
     base_title, prof_desc, _ = STRATEGY_PROFILES.get(strategy_code, STRATEGY_PROFILES["balanced"])
     if elastic:
         prof_name = "诊断预览 · 词典序分层违约候选"
@@ -1640,6 +1647,9 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
             available["rotation"] = dict(zip(ctx.x_vars, days))
         keys = {"cost_first": "material_cost", "inventory_rotation": "rotation", "batch_lean": "batch_count"}
         stages = [(keys[name], available[keys[name]]) for name in requested]
+    if req.workshop.get("fifo") and not requested:
+        oldest=max(b.age_days for b in cand)
+        stages.append(("rotation",{v:oldest-b.age_days for v,b in zip(ctx.x_vars,cand)}))
     storage = req.style_profile.get("preferred_storage_units")
     if storage:
         stages.insert(0, ("storage", {x: float(b.storage_unit_id not in storage) for x, b in zip(ctx.x_vars, cand)}))
@@ -1654,7 +1664,8 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
     best = None
     physical_integer_vars = set(ctx.x_vars) | {i for i, discrete in enumerate(model.col_is_int) if discrete}
     for (key, terms), record in zip(stages, records):
-        fractional = key == "precision" and bool(req.weight_overflow_kg)
+        per_kg = key == "precision" or (key=="rotation" and req.workshop.get("fifo") and not requested)
+        fractional = per_kg and bool(req.weight_overflow_kg)
         ratio = 0.
         while True:
             # For variable total mass, minimize the true blend deviation A/T.
@@ -1663,7 +1674,7 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
             factor = req.target_weight_kg if key == "precision" else 1
             costs = {i: c/factor for i, c in terms.items()}
             if fractional:
-                costs.update(dict.fromkeys(ctx.x_vars, -ratio/factor))
+                costs.update({i:costs.get(i,0)-ratio/factor for i in ctx.x_vars})
             for i, c in costs.items():
                 model.add_cost(i, c)
             stage_trace = SearchTrace(label=labels[key], unit=units[key]) if record_trace and not fractional else None
@@ -1686,7 +1697,7 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
             value = math.fsum((round(out.values[i]) if i in physical_integer_vars else out.values[i]) * c
                               for i, c in terms.items())
             mass = sum(round(out.values[i]) for i in ctx.x_vars)
-            score = value / mass if key == "precision" else value
+            score = value / mass if per_kg else value
             # A limited ratio iteration can return a worse witness than its starting point.
             if not fractional or best is None or "value" not in record or score <= record["value"]:
                 best = out
@@ -1698,7 +1709,7 @@ def _priority_solve(ctx, cand, req, deadline, record_trace):
                 lock = dict(terms)
                 upper = value
                 if fractional:
-                    lock.update(dict.fromkeys(ctx.x_vars, -score))
+                    lock.update({i:lock.get(i,0)-score for i in ctx.x_vars})
                     upper = 0.
                 model.add_constr(lock, ub=upper + 1e-7)
                 break
@@ -1960,6 +1971,8 @@ def _rank_candidates(solutions: List[RecipeSolution], modes: List[str], eligible
                 scores["rotation"] = sum(it.used_kg * by_unit[it.batch_id, it.storage_unit_id, it.source_row] for it in sol.items)
             keys = {"cost_first": "material_cost", "inventory_rotation": "rotation", "batch_lean": "batch_count"}
             scores = {keys[name]: scores[keys[name]] for name in requested}
+        if req.workshop.get("fifo") and not requested:
+            scores["rotation"]=-sol.avg_age_days
         storage = req.style_profile.get("preferred_storage_units")
         if storage:
             scores = {"storage": sum(it.used_kg for it in sol.items if it.storage_unit_id not in storage), **scores}
@@ -2301,6 +2314,36 @@ def run_optimization_pipeline(
             search_completeness_desc=msg,
             is_strictly_feasible=False,
             precheck_passed=True,
+            total_pool_count=len(pool),
+            eligible_pool_count=len(eligible),
+            eligible_stock_kg=elig_stock,
+            filtered_reasons=reasons,
+            blocking_errors=[msg],
+            precheck_warnings=pre_warnings,
+            effective_request=eff_req_dict,
+            effective_field_sources=eff_sources,
+            solutions=[],
+            conflict_summary=[msg],
+            relax_suggestions=[],
+            solve_budget_seconds=solve_budget_seconds,
+            total_elapsed_ms=round((time.monotonic() - t_start) * 1000.0, 1),
+            strategy_runs=list(strategy_runs.values()),
+        )
+
+    if req.workshop and first_strict_status == "INFEASIBLE_PROVEN":
+        msg = "库存中没有满足本单全部现场条件的配方，请保留订单等待新批次入库。"
+        return OptimizationReport(
+            schema_version=SCHEMA_VERSION,
+            request_id=req_id,
+            inventory_snapshot_hash=snap_hash,
+            pipeline_status="INFEASIBLE_HARD_PHYSICAL",
+            reason_code=first_strict_status,
+            responsible_role="系统/求解器运维",
+            next_action_guide=msg,
+            search_completeness="NONE",
+            search_completeness_desc=msg,
+            is_strictly_feasible=False,
+            precheck_passed=False,
             total_pool_count=len(pool),
             eligible_pool_count=len(eligible),
             eligible_stock_kg=elig_stock,
