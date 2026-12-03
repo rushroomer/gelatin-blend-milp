@@ -202,6 +202,7 @@ class BatchItem:
     unresolved_safety_readings: Dict[str, str] = field(default_factory=dict)
 
     expiry_date: str = ""
+    odor: str = ""
     density: Optional[float] = None
     rotation_date_missing: bool = False
 
@@ -278,6 +279,7 @@ class BlendRequest:
     preferred_strategies: List[str] = field(default_factory=list)
 
     product_brief: Dict[str, Any] = field(default_factory=dict)
+    attributes: Dict[str, Any] = field(default_factory=dict)
     workshop: Dict[str, Any] = field(default_factory=dict)
     style_profile: Dict[str, Any] = field(default_factory=dict)
     precision_targets: List[str] = field(default_factory=list)
@@ -318,6 +320,7 @@ class BlendRequest:
                     d.pop(name)
         else:
             d.pop("recipe_only")
+        if not self.attributes and self.effective_field_sources.get("attributes")!="USER_EXPLICIT": d.pop("attributes",None)
         if not d["workshop"]: d.pop("workshop")
         if not d["product_brief"]:
             d.pop("product_brief")
@@ -337,6 +340,7 @@ ALLOWED_REQUEST_FIELDS = set(BlendRequest.__dataclass_fields__.keys()) - INTERNA
 def compute_inventory_snapshot_hash(pool: List[BatchItem]) -> str:
     payload = [asdict(batch) for batch in pool]
     for record in payload:
+        if not record["odor"]: record.pop("odor")
         if record["density"] is None: record.pop("density")
         if not record["rotation_date_missing"]:
             record.pop("rotation_date_missing")
@@ -609,19 +613,20 @@ def parse_inventory_dataframe(
     c_so2_original_value = find_col(["原始检验值（单位待核）"])
     c_ash = find_col(["灰分"], 20)
     c_cr = find_col(["铬"], 21)
-    c_tr1 = find_col(["透光率450", "透光率"], 22) if use_positional_fallbacks else find_col(["透光率450"])
-    c_tr2 = find_col(["透光率620"])
+    c_tr1 = find_col(["透光率450","透射比450","450nm透射比","450nm透光率","透光率"], 22) if use_positional_fallbacks else find_col(["透光率450","透射比450","450nm透射比","450nm透光率"])
+    c_tr2 = find_col(["透光率620","透射比620","620nm透射比","620nm透光率"])
     if use_positional_fallbacks and c_tr2 is None and c_tr1 is not None and c_tr1 + 1 < len(col_names):
         next_c = col_names[c_tr1 + 1]
         if "Unnamed" in next_c or "col_" in next_c or next_c == "" or "620" in next_c or "透光" in next_c:
             c_tr2 = c_tr1 + 1
 
-    c_bact = find_col(["细菌总数"])
+    c_bact = find_col(["细菌总数","菌落总数"])
     c_mold = find_col(["霉菌"])
-    c_ecoli = find_col(["大肠杆菌"])
+    c_ecoli = find_col(["大肠杆菌","大肠埃希菌"])
     c_salm = find_col(["沙门氏菌"])
     c_misc = find_col(["杂菌"])
     c_imp = find_col(["杂质"])
+    c_odor=find_col(["气味","气味判定"])
     c_rem = find_col(["备注"])
     c_demo_flag = find_col(["演示重建标记"])
     price_names = {"单价(元/kg)", "单价（元/kg）", "单价元/kg", "unit_cost_per_kg"}
@@ -726,6 +731,7 @@ def parse_inventory_dataframe(
             "black_spots": b_spot,
             "fibers": f_spot,
             "impurity_raw": imp_str,
+            "odor": _raw_txt(c_odor),
             "remark": _raw_txt(c_rem),
         })
 
@@ -790,7 +796,7 @@ def parse_inventory_dataframe(
             bags_raw=r["bags_raw"],
             stock_kg=r["stock_kg"],
             orig_weight_kg=r["orig_weight_kg"],
-            density=r["density"], test_date=r["test_date"],
+            odor=r["odor"], density=r["density"], test_date=r["test_date"],
             age_days=age,
             bloom=float(r["bloom"]),
             viscosity=float(r["viscosity"]),

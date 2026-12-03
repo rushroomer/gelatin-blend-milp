@@ -222,7 +222,7 @@ def _empty_order():
                             cfg_use_bloom=True, cfg_use_visc=True, cfg_history_enabled=True,
                             cfg_capacity_runs=None, cfg_capacity_min=1, cfg_capacity_max=None,
                             cfg_min_use_kg=DEFAULT_MIN_USE_KG, cfg_min_batches=None, cfg_max_batches=None, cfg_max_weight_spread_kg=None,
-                            cfg_workshop={"single_source":True,"fifo":True,"bloom_gap":100.,"visc_gap":3.}, cfg_weight_overflow_kg=25, capacity_result=None, solve_now=False,
+                            cfg_attributes={}, cfg_workshop={"single_source":True,"fifo":True,"bloom_gap":100.,"visc_gap":3.}, cfg_weight_overflow_kg=25, capacity_result=None, solve_now=False,
                             last_report=None, last_req_sig=None, selected_sol_id=None)
 
 
@@ -259,6 +259,7 @@ def _load_example():
     sample = json.loads((data_dir / "example_order.json").read_text(encoding="utf-8"))["order"]
     _empty_order()
     st.session_state["cfg_workshop"]={}
+    st.session_state["cfg_attributes"]=None
     _load_spec(sample["spec"])
     state = st.session_state
     for metric in METRICS:
@@ -279,6 +280,7 @@ def _load_historical_order():
     order = args["order"]
     _empty_order()
     st.session_state["cfg_workshop"]={}
+    st.session_state["cfg_attributes"]=None
     _load_spec(order["spec"])
     state = st.session_state
     for field in ("target_weight_kg", "weight_overflow_kg", "min_use_kg",
@@ -422,6 +424,8 @@ def _order_fields(capacity):
         kg = Decimal(str(state["cfg_target_weight_kg"] or 0))
         pct = Decimal(str(state["cfg_min_pct"] or 0))
         values["min_use_kg"] = int((kg*pct/100).to_integral_value(rounding=ROUND_CEILING))
+    if not capacity and state.get("cfg_attributes") is not None:
+        values["attributes"]=dict(state["cfg_attributes"])
     if not capacity and state.get("cfg_workshop"):
         values["workshop"]=dict(state["cfg_workshop"])
         values["target_weight_kg"]=(values["target_weight_kg"] or 0)+int(values["workshop"].get("grinding",0))
@@ -569,6 +573,10 @@ elif cur_step == 2:
         from src.workshop import editor
         editor(st)
         st.caption("历史 3,099 张订单中，2,514 张计划投料 10,000 kg。")
+    if not capacity_mode:
+        from src.attributes import editor as attribute_editor
+        with st.expander("属性控制台 · 半成品准入与成品加权",expanded=True):
+            attribute_editor(st,state,_metric_bounds)
     for panel, metric in zip(st.columns(2), METRICS):
         _metric_editor(panel, metric, capacity_mode)
 
@@ -637,6 +645,10 @@ elif cur_step == 3:
             _go_to_step(2)
         st.stop()
     st.subheader("核对本单条件")
+    if req.attributes:
+        from src.attributes import summary_rows
+        st.dataframe(summary_rows(req.attributes),hide_index=True,width="stretch")
+
     weight_high = req.target_weight_kg + req.weight_overflow_kg
     weight_low = req.target_weight_kg + (10 if req.workshop and req.target_weight_kg-req.workshop.get("grinding",0)==10000 and req.weight_overflow_kg>=10 else 0)
     metrics = [("投料范围", f"{weight_low:,}–{weight_high:,} kg" if req.weight_overflow_kg else f"{req.target_weight_kg:,} kg")]
@@ -815,7 +827,8 @@ else:
         st.selectbox("查看配方", ids, index=active_plan_idx, key="plan_picker",
                      format_func=lambda k: f"方案 {ids.index(k)+1} · {report.solutions[ids.index(k)].batch_count} 批",
                      on_change=lambda: state.update(selected_sol_id=state["plan_picker"]))
-    for col, check in zip(st.columns(max(1,len(sol_active.qa_checks))), sol_active.qa_checks):
+    primary_checks=[c for c in sol_active.qa_checks if c.metric_key in ("bloom","viscosity")]
+    for col, check in zip(st.columns(max(1,len(primary_checks))), primary_checks):
         delta = next((r.get("与目标偏差") for r in quality_rows_for_sheet(req,sol_active) if r["属性"]==check.metric_name),None)
         col.metric(check.metric_name, f"{check.predicted_value:g} {check.unit}",
                    delta=f"距目标 {delta:+.4g}" if delta is not None else None, delta_color="off")
@@ -832,13 +845,13 @@ else:
     st.dataframe(ingredient_rows(req, sol_active), hide_index=True, width="stretch")
     if req.workshop:
         st.caption(f"加权库龄 {sol_active.avg_age_days:g} 天（以本库存最新检验日为基准） · 超出计划投料 {sol_active.total_kg-req.target_weight_kg:,} kg · 磨粉补量 {req.workshop.get('grinding',0):,} kg")
+    if sol_active.qa_checks:
+        st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")
     if trial_only or len({i.source for i in sol_active.items})>1:
         st.warning("小样试混单：以上为称量比例与理论值，需实测冻力和粘度。")
         from src.workshop import trial_record
         trial_record(st,sol_active,snapshot,req.spec)
         st.stop()
-    if sol_active.qa_checks:
-        st.dataframe(quality_rows_for_sheet(req, sol_active), hide_index=True, width="stretch")
     if top_sol.solve_status == "FEASIBLE_TIME_LIMIT" or top_sol.strategy_code == "feasible_only":
         st.caption("本单条件已满足，限时内尚未确认所选目标的最优值。")
     if "customer_priority" in (req.preferred_strategies or [req.preferred_strategy]) and not req.style_profile.get("objectives"):

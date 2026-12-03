@@ -22,7 +22,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import workshop
+from . import workshop, attributes
 import highspy
 import numpy as np
 
@@ -111,6 +111,7 @@ class SelectedBatchDetail:
     imputed_fields: List[str] = field(default_factory=list)
     is_reconstructed_demo: bool = False
     unit_cost_per_kg: Optional[float] = None
+    ash: Optional[float] = None
     tail_clear_exempted: bool = False
     so2_source_header: str = ""
     so2_source_value: str = ""
@@ -530,7 +531,7 @@ class _HighsBuilder:
 # 3. 阶段 0 & 1：输入白名单校验 + 库存重复防重 + L0 准入审查
 # ============================================================================
 def validate_request_inputs(req: BlendRequest) -> List[str]:
-    errs: List[str] = list(req.parse_errors) + workshop.errors(req.workshop)
+    errs: List[str] = list(req.parse_errors) + workshop.errors(req.workshop) + attributes.errors(req.attributes)
     defaults = BlendRequest()
 
     for fname in req.__dataclass_fields__:
@@ -662,12 +663,15 @@ def _check_single_batch_l0(b: BatchItem, req: BlendRequest) -> List[Tuple[str, s
     raw_micro_status = evaluate_micro_status(b.bacteria_str, b.mold_str, b.ecoli_str, b.salmonella_str)
     if b.micro_status == "PASS" and raw_micro_status not in ("PASS", "FAIL"):
         issues.append(("微生物原始记录与合格标志不一致", "需核对原始检测记录"))
-    if b.unresolved_safety_readings:
+    console=req.recipe_only and req.effective_field_sources.get("attributes")=="USER_EXPLICIT"
+    if b.unresolved_safety_readings and not console:
         issues.append(("安全项读数需核对", str(b.unresolved_safety_readings)))
     family = req.product_brief.get("source_family")
     if (allowed_src and b.source not in allowed_src) or (family and family not in b.source):
         issues.append(("皮种不在允许范围", f"皮种为 `{b.source}`，不在允许列表 {sorted(allowed_src)} 内"))
 
+    if console:
+        return issues + attributes.issues(b,req.attributes)
     if b.peroxide is None:
         if not req.allow_unmeasured_safety:
             issues.append(("安全项缺测未放行", "过氧化物缺测（未检/待确认）"))
@@ -1016,6 +1020,7 @@ def _construct_milp_context(
         mb.add_constr(x_terms, lb=0.0, ub=0.0)
         mb.add_constr({xi: 1.0, yi: -float(b.stock_kg)}, ub=0.0)
 
+    attributes.constrain(mb,cand,x_vars,req.attributes)
     workshop.constrain(mb,cand,x_vars,y_vars,req)
     add_source_isolation(mb, cand, y_vars, req.style_profile.get("incompatible_sources", []))
     lot_y_vars, lot_x_vars = [], []
@@ -1361,7 +1366,7 @@ def _extract_solution(
             ph=b.ph,
             conductivity=b.conductivity,
             iph=b.iph,
-            peroxide=b.peroxide,
+            ash=b.ash, peroxide=b.peroxide,
             so2=b.so2,
             chromium=b.chromium,
             so2_calc=b.effective_so2,
@@ -1548,6 +1553,16 @@ def _extract_solution(
         violations=violations,
     )
     sol_obj.qa_checks = build_qa_checks(sol_obj, req, measured)
+    for key,limits in req.attributes.items():
+        if key not in attributes.NUMBERS or not any(side in limits for side in ("mix_min","mix_max")):continue
+        value=w_avg(lambda row:getattr(row,key))
+        lo,hi=limits.get("mix_min",-math.inf),limits.get("mix_max",math.inf)
+        name,unit=attributes.NUMBERS[key]
+        rule=" · ".join(part for part in (f"≥ {lo:g}" if math.isfinite(lo) else "",f"≤ {hi:g}" if math.isfinite(hi) else "") if part)
+        ok=lo-1e-7<=value<=hi+1e-7
+        sol_obj.qa_checks.append(QualityCheckItem("attribute_"+key,name,value,unit,rule,"GREEN" if ok else "RED","按实际投料复算"))
+        if not ok:sol_obj.violations["attribute_"+key]=max(lo-value,value-hi)
+
     return sol_obj, selected_indices, (z_active, v_active)
 
 

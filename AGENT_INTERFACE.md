@@ -1,6 +1,6 @@
 # 配料工具调用约定 v1
 
-适用演示版本 v2026.12.03.1
+适用演示版本 v2026.12.03.2
 
 前驱将定量订单交给 blend_solve_v1，将按区间询问最大产量的请求交给 blend_capacity_v1。后驱使用 blend_select_v1。桌面工作台与调用方共享 src/agent_tools.py 及求解器响应模型。此项目提供本地 Python 和 JSON 文件适配器。服务端需要把有权限的库存和当次报告传给适配器；下面示例中的文件路径由运行工具的应用控制。
 
@@ -160,3 +160,7 @@ if ($r.pipeline_status -eq 'STRICT_FEASIBLE') {
 ## 现场配料
 
 订单可传入 `workshop`。例如 `{"single_source":true,"fifo":true,"bloom_gap":100,"visc_gap":3,"moisture":12,"grinding":100}`。调用方的 target_weight_kg 须包含磨粉补量。跨工艺小样的 disposition_status 为 TRIAL_ONLY，不可签发。
+
+## 属性控制台
+
+定量订单的 attributes 对象支持 lot_min、lot_max、mix_min、mix_max。例如 `{"attributes":{"ash":{"lot_max":2,"mix_max":1.5},"ph":{"mix_min":5,"mix_max":7},"odor":"无异味","salmonella_str":true}}`。单侧边界可独立省略。空对象表示启用控制台且无附加属性门槛；已有订单规格和独立工艺条件照常生效。

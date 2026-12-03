@@ -7,6 +7,9 @@ MEASUREMENT = {bound.rsplit("_", 1)[0]: attr for bound, attr, _ in QUALITY_BOUND
 MEASUREMENT.update(bloom="bloom", viscosity="viscosity", bloom_spread="bloom")
 
 
+from .attributes import NUMBERS
+MEASUREMENT.update({"attribute_"+key:key for key in NUMBERS})
+
 def target_delta(check_key, value, request):
     key = {"bloom": "bloom_target", "viscosity": "visc_target"}.get(check_key)
     if request.get("preferred_strategy") == "customer_priority" and key and key.removesuffix("_target") not in request.get("precision_targets", []):
@@ -40,6 +43,10 @@ def ingredient_rows(req, sol):
             value = bloom if key == "bloom" else viscosity if key == "viscosity" else getattr(item, MEASUREMENT[key])
             label = "批次原始冻力" if key == "bloom_spread" else check.metric_name
             row[f"{label} ({check.unit})"] = value
+        for key in req.attributes:
+            if key in NUMBERS and "attribute_"+key not in {c.metric_key for c in sol.qa_checks}:
+                name,unit=NUMBERS[key]
+                row[f"准入 · {name} ({unit})"]=getattr(item,key)
         if "material_cost" in sol.ranking_objectives:
             row["单价（元/kg）"] = item.unit_cost_per_kg
             row["原料金额（元）"] = round(item.used_kg * item.unit_cost_per_kg, 6)
@@ -61,6 +68,7 @@ def project_report(result):
     item_keys = {"batch_id", "storage_unit_id", "source_row", "source", "used_kg", "weight_ratio_pct",
                  "whole_bags_picked", "split_taken_kg", "split_bag_orig_kg", "split_leftover_kg"}
     item_keys.update(("stock_kg", "remaining_stock_kg", "remaining_bags_after", "test_date", "age_days"))
+    item_keys.update(k for k in request.get("attributes",{}) if k in NUMBERS)
     item_keys.update(MEASUREMENT[key] for key in properties)
     base_keys = {"solution_id", "strategy_code", "strategy_name", "matched_strategies", "is_feasible_strict",
                  "can_issue_order", "solve_status", "total_kg", "batch_count", "lot_weights_kg", "violations",

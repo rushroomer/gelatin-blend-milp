@@ -159,6 +159,7 @@ def transfer_ui(order_fields, reset, load_spec):
                     s["cfg_" + k] = order[k]
             s["cfg_target_weight_kg"]-=int(order.get("workshop",{}).get("grinding",0))
             s.update(
+                cfg_attributes=order.get("attributes",{}),
                 cfg_workshop=order.get("workshop",{}),
                 cfg_brief={k: v for k, v in order.get("product_brief", {}).items() if k != "confirmed"},
                 cfg_style=order.get("style_profile", {}),

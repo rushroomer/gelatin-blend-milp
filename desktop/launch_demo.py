@@ -89,7 +89,7 @@ def check_demo(inventory_path: Path) -> None:
         order = args["order"]
         for field in ("bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"):
             assert order[field] == SPEC_KNOWLEDGE_BASE["240BL"][field]
-        assert set(order) == {"workshop","recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
+        assert set(order) == {"attributes","workshop","recipe_only","spec","target_weight_kg","weight_overflow_kg","use_history_preference",
                               "min_use_kg","max_weight_spread_kg","bloom_min","bloom_target","bloom_max","visc_min","visc_target","visc_max"}
         assert order["min_use_kg"] == 100
         assert order["spec"] == "240BL" and order["max_weight_spread_kg"] == 120

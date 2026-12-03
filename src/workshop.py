@@ -70,7 +70,7 @@ def editor(st):
     with st.expander("现场配料条件"+(" · 已启用" if old else "")):
         with st.form("workshop_rules"):
             st.caption("先筛每个批号，再检查整套配方。勾选的检验项目缺测时，该批不能入选。")
-            r={}
+            r={k:v for k,v in old.items() if k in LIMITS or k=="pathogens"}
             r["single_source"]=st.checkbox("生产单只用同一皮种工艺",value=old.get("single_source",True))
             st.caption("跨皮种粘度可能偏离加权值。需要混用时，取消此项后仅供小样试混。")
             r["fifo"]=st.checkbox("同等精度、成本和批数下优先用老库存",value=old.get("fifo",True))
@@ -78,10 +78,9 @@ def editor(st):
             r["bloom_gap"]=a.number_input("入选冻力最大差（g）",0.,200.,float(old.get("bloom_gap",100)))
             r["visc_gap"]=b.number_input("入选粘度最大差（mPa·s）",0.,value=float(old.get("visc_gap",3)))
             st.caption("苏工经验：冻力差通常控制在 100 g，放宽至 150 g 时应复核理论目标。220BL 常规牛皮可参考 230–239 g，250BL 可参考 260–268 g。")
-            for k,title in [("wide_bloom_floor","当冻力差超过 100 g 时，理论冻力至少（g）"),("density_gap","入选密度最大差（与库存密度列同单位）"),("low_share","高、低冻力两侧各占最低比例（%，按两侧合计）"),*LIMITS.items()]:
+            for k,title in [("wide_bloom_floor","当冻力差超过 100 g 时，理论冻力至少（g）"),("density_gap","入选密度最大差（与库存密度列同单位）"),("low_share","高、低冻力两侧各占最低比例（%，按两侧合计）")]:
                 value=st.number_input(title+("上限" if k in LIMITS else ""),min_value=0.,value=old.get(k),max_value=50. if k=="low_share" else None,placeholder="按订单填写")
                 if value is not None:r[k]=value
-            r["pathogens"]=st.checkbox("大肠埃希菌、沙门氏菌均须未检出",value=old.get("pathogens",False))
             st.caption("10 吨常规单默认多投 10–25 kg。余量上限可在选材限制中调整；设为 0 可按净量投料。")
             r["grinding"]=st.number_input("磨粉另加投料（kg）",min_value=0,value=int(old.get("grinding",0)))
             apply,clear=st.columns(2)
