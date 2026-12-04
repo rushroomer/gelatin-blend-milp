@@ -52,6 +52,19 @@ def precheck_order(pool, req):
     if minimum > req.target_weight_kg + req.weight_overflow_kg:
         errors.append(f"至少 {req.min_batches} 批按起配量合计需要 {minimum:,} kg，超过本单允许重量。")
     rows = [b for b in eligible if b.batch_id in usable]
+    for key,field,label in (("bloom_gap","bloom","冻力"),("visc_gap","viscosity","粘度")):
+        if key not in req.workshop:
+            continue
+        ordered=sorted(rows,key=lambda b:getattr(b,field))
+        start=available=best=0
+        for b in ordered:
+            available+=b.stock_kg
+            while getattr(b,field)-getattr(ordered[start],field)>req.workshop[key]+1e-9:
+                available-=ordered[start].stock_kg
+                start+=1
+            best=max(best,available)
+        if best<req.target_weight_kg:
+            errors.append(f"在批间{label}差限制内，最多有 {best:,} kg 候选库存。")
     for axis, (metric, label) in enumerate(METRIC_LABELS.items()):
         if metric in req.disabled_quality:
             continue

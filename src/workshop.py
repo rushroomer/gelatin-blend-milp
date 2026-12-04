@@ -5,10 +5,15 @@ LIMITS = {"moisture":"水分（%）", "chromium":"铬（mg/kg）", "peroxide":"�
           "bacteria":"菌落总数（CFU/g）"}
 
 def errors(rules):
-    numeric = set(LIMITS) | {"bloom_gap","visc_gap","low_share","grinding","density_gap","wide_bloom_floor"}
+    numeric = set(LIMITS) | {"low_cut","low_pct_min","low_pct_max","bloom_gap","visc_gap","low_share","grinding","density_gap","wide_bloom_floor"}
     switches = {"fifo","single_source","pathogens"}
     if not isinstance(rules,dict):
         return ["现场配料条件格式错误"]
+    share_keys={"low_cut","low_pct_min","low_pct_max"}
+    if share_keys & rules.keys() and (not share_keys<=rules.keys() or
+        not all(type(rules[k]) in (float,int) and math.isfinite(rules[k]) for k in share_keys) or
+        not 0<=rules["low_pct_min"]<=rules["low_pct_max"]<=100):
+        return ["请填写冻力分界及有效的低料占比范围（0–100%）。"]
     for k,v in rules.items():
         if k=="grinding" and type(v) is not int:return ["磨粉补量须为整公斤"]
         if k in numeric and type(v) in (int,float) and math.isfinite(v) and v>=0:
@@ -37,7 +42,7 @@ def issues(b, rules):
 def constrain(mb,cand,x,y,req):
     r=req.workshop
     if not r:return
-    if req.target_weight_kg-r.get("grinding",0)==10000 and req.weight_overflow_kg>=10:
+    if set(r)-{"bloom_gap","visc_gap","low_cut","low_pct_min","low_pct_max"} and req.target_weight_kg-r.get("grinding",0)==10000 and req.weight_overflow_kg>=10:
         mb.add_constr(dict.fromkeys(x,1.),lb=req.target_weight_kg+10)
     floor=r.get("wide_bloom_floor")
     wide=None
@@ -53,10 +58,15 @@ def constrain(mb,cand,x,y,req):
             if wide is not None and abs(a.bloom-b.bloom)>100:
                 mb.add_constr({y[i]:1,y[j]:1,wide:-1},ub=1)
             if ((r.get("single_source") and a.source!=b.source)
-                or abs(a.bloom-b.bloom)>r.get("bloom_gap",math.inf)
-                or abs(a.viscosity-b.viscosity)>r.get("visc_gap",math.inf)
+                or abs(a.bloom-b.bloom)>r.get("bloom_gap",math.inf)+1e-9
+                or abs(a.viscosity-b.viscosity)>r.get("visc_gap",math.inf)+1e-9
                 or ("density_gap" in r and abs(a.density-b.density)>r["density_gap"])):
                 mb.add_constr({y[i]:1,y[j]:1},ub=1)
+    if "low_cut" in r:
+        for field,side in (("low_pct_min","lb"),("low_pct_max","ub")):
+            frac=r[field]/100
+            terms={v:float(b.bloom<r["low_cut"])-frac for b,v in zip(cand,x)}
+            mb.add_constr(terms,**{side:0.})
     if r.get("low_share"):
         # Material at the target is neutral; use the two tails as the denominator.
         frac=r["low_share"]/100
