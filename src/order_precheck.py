@@ -52,6 +52,15 @@ def precheck_order(pool, req):
     if minimum > req.target_weight_kg + req.weight_overflow_kg:
         errors.append(f"至少 {req.min_batches} 批按起配量合计需要 {minimum:,} kg，超过本单允许重量。")
     rows = [b for b in eligible if b.batch_id in usable]
+    if "group_min_kg" in req.workshop:
+        from .workshop import viscosity_group
+        groups=defaultdict(int)
+        for row in rows:
+            groups[viscosity_group(row.viscosity,req.workshop["group_width"])]+=row.stock_kg
+        threshold=req.workshop["group_min_kg"]
+        available=sum(v for v in groups.values() if v>=threshold)
+        if available<req.target_weight_kg:
+            errors.append(f"满足每个粘度组至少 {threshold:,} kg 的候选库存合计 {available:,} kg，低于订单重量。")
     for key,field,label in (("bloom_gap","bloom","冻力"),("visc_gap","viscosity","粘度")):
         if key not in req.workshop:
             continue

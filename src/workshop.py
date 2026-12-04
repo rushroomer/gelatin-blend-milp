@@ -1,20 +1,39 @@
 """工艺控制只针对本单选用的半成品。"""
 import math
+from decimal import Decimal
 
 LIMITS = {"moisture":"水分（%）", "chromium":"铬（mg/kg）", "peroxide":"过氧化物（mg/kg）", "so2":"二氧化硫（mg/kg）",
           "bacteria":"菌落总数（CFU/g）"}
+
+def viscosity_group(value, width):
+    v = Decimal(str(value))
+    if not width:
+        return str(v.normalize()) if v % 1 else str(int(v))
+    step = Decimal(str(width))
+    start = (v // step) * step
+    return f"[{start:f}, {start+step:f})"
+
 
 def errors(rules):
     numeric = set(LIMITS) | {"low_cut","low_pct_min","low_pct_max","bloom_gap","visc_gap","low_share","grinding","density_gap","wide_bloom_floor"}
     switches = {"fifo","single_source","pathogens"}
     if not isinstance(rules,dict):
         return ["现场配料条件格式错误"]
+    if "material" in rules and rules["material"] not in ("cow","fresh_pig"):
+        return ["未知皮种条件"]
+    group_keys={"group_min_kg","group_width"}
+    if group_keys & rules.keys() and (not group_keys <= rules.keys() or
+            rules["group_min_kg"] not in (1500,2000) or type(rules["group_width"]) not in (int,float) or
+            not math.isfinite(rules["group_width"]) or not 0 <= rules["group_width"] <= 100 or
+            0 < rules["group_width"] < 0.001):
+        return ["请核对粘度分组与组内最低投料。"]
     share_keys={"low_cut","low_pct_min","low_pct_max"}
     if share_keys & rules.keys() and (not share_keys<=rules.keys() or
         not all(type(rules[k]) in (float,int) and math.isfinite(rules[k]) for k in share_keys) or
         not 0<=rules["low_pct_min"]<=rules["low_pct_max"]<=100):
         return ["请填写冻力分界及有效的低料占比范围（0–100%）。"]
     for k,v in rules.items():
+        if k in group_keys or k=="material":continue
         if k=="grinding" and type(v) is not int:return ["磨粉补量须为整公斤"]
         if k in numeric and type(v) in (int,float) and math.isfinite(v) and v>=0:
             if k!="low_share" or v<=50: continue
@@ -24,6 +43,11 @@ def errors(rules):
 
 def issues(b, rules):
     problems=[]
+    sheet=(b.storage_unit_id or "").split("-")[0]
+    if rules.get("material")=="cow" and (sheet=="猪皮" or not (sheet=="牛皮" or b.source in ("酸法牛皮","碱法牛皮","酸碱法牛皮","牛皮"))):
+        problems.append(("本单仅用牛皮",b.batch_id))
+    if rules.get("material")=="fresh_pig" and not (sheet!="牛皮" and (b.source=="鲜猪皮" or (sheet=="猪皮" and b.source=="鲜皮"))):
+        problems.append(("本单仅用明确标识的鲜猪皮",b.batch_id))
     for k,name in LIMITS.items():
         if k not in rules: continue
         if k=="bacteria":
@@ -42,8 +66,18 @@ def issues(b, rules):
 def constrain(mb,cand,x,y,req):
     r=req.workshop
     if not r:return
-    if set(r)-{"bloom_gap","visc_gap","low_cut","low_pct_min","low_pct_max"} and req.target_weight_kg-r.get("grinding",0)==10000 and req.weight_overflow_kg>=10:
+    if set(r)-{"group_min_kg","group_width","material","bloom_gap","visc_gap","low_cut","low_pct_min","low_pct_max"} and req.target_weight_kg-r.get("grinding",0)==10000 and req.weight_overflow_kg>=10:
         mb.add_constr(dict.fromkeys(x,1.),lb=req.target_weight_kg+10)
+    if "group_min_kg" in r:
+        groups={}
+        for i,b in enumerate(cand):
+            groups.setdefault(viscosity_group(b.viscosity,r["group_width"]),[]).append(i)
+        for members in groups.values():
+            active=mb.add_var(0,1,vtype="B")
+            kg={x[i]:1. for i in members}
+            cap=min(sum(cand[i].stock_kg for i in members),req.target_weight_kg+req.weight_overflow_kg)
+            mb.add_constr({**kg,active:-cap},ub=0)
+            mb.add_constr({**kg,active:-r["group_min_kg"]},lb=0)
     floor=r.get("wide_bloom_floor")
     wide=None
     if floor is not None:
