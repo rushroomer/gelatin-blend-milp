@@ -965,6 +965,33 @@ def _construct_milp_context(
     for i, b in enumerate(cand):
         by_lot[b.batch_id].append(i)
     lot_stock = {bid: sum(cand[i].stock_kg for i in indices) for bid, indices in by_lot.items()}
+    # With exactly two minimum portions and no overflow, a two-lot blend is
+    # 50/50. Bound each possible partner by its measured range across locations.
+    # Multi-location averages may occupy the box, so only reject disjoint boxes.
+    no_partner=set()
+    if (not elastic and not req.allow_tail_full_clear and
+            2*req.min_use_kg==TW==TW_max and len(by_lot)<=1200):
+        bounds=[]
+        for axis in ("bloom","visc"):
+            sides=[]
+            for side,default in (("min",-math.inf),("max",math.inf)):
+                key=axis+"_"+side
+                sides.append(default if axis in req.disabled_quality or key in req.omitted_quality_bounds else style_bound(req,key))
+            bounds.append(sides)
+        boxes={}
+        for bid,indices in by_lot.items():
+            if lot_stock[bid]>=req.min_use_kg:
+                vals=[_effective_bv(cand[j],req.use_calibration) for j in indices]
+                boxes[bid]=[(min(v),max(v)) for v in zip(*vals)]
+        for bid,box in boxes.items():
+            if len(by_lot[bid])!=1:continue
+            values=[b[0] for b in box]
+            if lot_stock[bid]>=TW and all(lo-1e-8<=v<=hi+1e-8 for v,(lo,hi) in zip(values,bounds)):
+                continue
+            partner=[(2*lo-v-1e-7,2*hi-v+1e-7) for v,(lo,hi) in zip(values,bounds)]
+            if not any(other!=bid and all(right>=low and left<=high for (left,right),(low,high) in zip(candidate,partner))
+                       for other,candidate in boxes.items()):
+                no_partner.add(bid)
     for i, b in enumerate(cand):
         is_locked = b.batch_id in lock_set and len(by_lot[b.batch_id]) == 1
         cannot_meet_min = (not elastic) and (not req.allow_tail_full_clear) and (lot_stock[b.batch_id] < req.min_use_kg)
@@ -982,6 +1009,7 @@ def _construct_milp_context(
                     bound=style_bound(req,key)
                     if (side=="min" and value<bound-1e-8) or (side=="max" and value>bound+1e-8):
                         cannot_meet_min=True
+        cannot_meet_min |= b.batch_id in no_partner and not is_locked
         yi_ub = 0.0 if cannot_meet_min else 1.0
         yi_lb = 1.0 if (is_locked and not cannot_meet_min) else 0.0
 
