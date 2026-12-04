@@ -86,7 +86,8 @@ def constrain(mb,cand,x,y,req):
         terms={v:b.bloom-floor for v,b in zip(x,cand)}
         terms[wide]=-slack
         mb.add_constr(terms,lb=-slack)
-    for i,b in enumerate(cand):
+    pair_rules={"wide_bloom_floor","single_source","bloom_gap","visc_gap","density_gap"}
+    for i,b in enumerate(cand if pair_rules & r.keys() else ()):
         for j in range(i):
             a=cand[j]
             if wide is not None and abs(a.bloom-b.bloom)>100:

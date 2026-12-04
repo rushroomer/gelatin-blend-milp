@@ -968,6 +968,20 @@ def _construct_milp_context(
     for i, b in enumerate(cand):
         is_locked = b.batch_id in lock_set and len(by_lot[b.batch_id]) == 1
         cannot_meet_min = (not elastic) and (not req.allow_tail_full_clear) and (lot_stock[b.batch_id] < req.min_use_kg)
+        # If two distinct lots cannot fit, a single-location lot supplies the
+        # entire blend. Keep multi-location lots intact and allow elastic diagnosis.
+        if (not elastic and not is_locked and not req.allow_tail_full_clear and
+                2*req.min_use_kg > TW_max and len(by_lot[b.batch_id])==1):
+            for axis,value in zip(("bloom","visc"),_effective_bv(b,req.use_calibration)):
+                if axis in req.disabled_quality:
+                    continue
+                for side in ("min","max"):
+                    key=axis+"_"+side
+                    if key in req.omitted_quality_bounds:
+                        continue
+                    bound=style_bound(req,key)
+                    if (side=="min" and value<bound-1e-8) or (side=="max" and value>bound+1e-8):
+                        cannot_meet_min=True
         yi_ub = 0.0 if cannot_meet_min else 1.0
         yi_lb = 1.0 if (is_locked and not cannot_meet_min) else 0.0
 
@@ -2124,6 +2138,8 @@ def run_optimization_pipeline(
     # 勾选的策略独立求解，再用差异化搜索补充备选配方。
     target_k = max(1, min(10, int(max_solutions)))
     candidate_limit = target_k + min(4, target_k) if target_k > 1 and checkpoint is None else target_k
+    if req.recipe_only and not req.preferred_strategies and req.preferred_strategy=="customer_priority" and not req.use_history_preference:
+        candidate_limit=target_k
     requested_modes = list(dict.fromkeys(req.preferred_strategies))
     selected_modes = requested_modes[:target_k]
     preferred_modes = selected_modes or [req.preferred_strategy]

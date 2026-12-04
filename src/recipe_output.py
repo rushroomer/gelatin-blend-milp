@@ -67,7 +67,7 @@ def project_report(result):
     properties = {"viscosity" if key == "visc" else key for key in properties}
     item_keys = {"batch_id", "storage_unit_id", "source_row", "source", "used_kg", "weight_ratio_pct",
                  "whole_bags_picked", "split_taken_kg", "split_bag_orig_kg", "split_leftover_kg"}
-    item_keys.update(("stock_kg", "remaining_stock_kg", "remaining_bags_after", "test_date", "age_days"))
+    item_keys.update(("bloom","viscosity","qty_display","order_remark","pieces_count","stock_kg", "remaining_stock_kg", "remaining_bags_after", "test_date", "age_days"))
     item_keys.update(k for k in request.get("attributes",{}) if k in NUMBERS)
     item_keys.update(MEASUREMENT[key] for key in properties)
     base_keys = {"solution_id", "strategy_code", "strategy_name", "matched_strategies", "is_feasible_strict",
